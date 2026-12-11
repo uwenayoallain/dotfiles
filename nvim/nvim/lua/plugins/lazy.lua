@@ -241,8 +241,38 @@ require('lazy').setup({
 
   'ray-x/go.nvim',
   'ray-x/guihua.lua',
-  { "catppuccin/nvim", as = "catppuccin" },
-  { -- LSP Configuration & Plugins
+  {
+    "catppuccin/nvim",
+    as = "catppuccin",
+    lazy = false,
+    priority = 1000,
+    config = function()
+      -- Catppuccin Mocha recolored to T3 Chat (dark), matching T3 Code,
+      -- the terminals, tmux, starship and VS Code.
+      require("catppuccin").setup({
+        flavour = "mocha",
+        color_overrides = {
+          mocha = {
+            rosewater = "#fbd0e8", flamingo = "#f9a8d4", pink = "#f472b6",
+            mauve = "#c084fc", red = "#f43f5e", maroon = "#fb7185",
+            peach = "#f59e0b", yellow = "#fbbf24", green = "#86efac",
+            teal = "#5eead4", sky = "#7dd3fc", sapphire = "#93c5fd",
+            blue = "#a5b4fc", lavender = "#d8c3ef",
+            text = "#f9f8fb", subtext1 = "#e7d0dd", subtext0 = "#d4c7e1",
+            overlay2 = "#b3a8bf", overlay1 = "#968d9f", overlay0 = "#6e6577",
+            surface2 = "#463753", surface1 = "#362d3d", surface0 = "#29232d",
+            base = "#1f1a24", mantle = "#171018", crust = "#100a0e",
+          },
+        },
+        custom_highlights = function(c)
+          return {
+            CursorLineNr = { fg = "#db2777", style = { "bold" } },
+            Visual = { bg = c.surface2 },
+          }
+        end,
+      })
+    end,
+  },  { -- LSP Configuration & Plugins
     'neovim/nvim-lspconfig',
     dependencies = {
       -- Automatically install LSPs to stdpath for neovim

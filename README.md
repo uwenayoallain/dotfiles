@@ -44,6 +44,7 @@ git submodule update --init --recursive
 
 ./bin/snapshot.sh               # report drift between this PC and the repo
 ./bin/snapshot.sh --write       # pull live config and new packages back in
+./bin/t3chat-theme              # T3 Chat colors for GNOME, terminals, browsers, Antigravity (--undo)
 ```
 
 ## Tiers
@@ -74,6 +75,7 @@ lib/                   # install.sh modules, one per concern
   apps.sh shell.sh desktop.sh skills.sh stow.sh tuning.sh pick.sh private.sh
 
 bin/snapshot.sh        # re-read the live system, report what drifted
+bin/t3chat-theme       # T3 Chat palette for GNOME, terminals, browsers and Antigravity
 dconf/                 # GNOME settings dumps, one file per dconf path
 ```
 

@@ -112,6 +112,9 @@ export SECURITY_TOOLS_DIR="$HOME/security"
 export PNPM_HOME="$HOME/.local/share/pnpm"
 export BUN_INSTALL="$HOME/.bun"
 export FZF_DEFAULT_COMMAND='fd --type f --hidden --follow'
+# T3 Chat colors (same palette as the terminal, tmux, nvim and T3 Code)
+export FZF_DEFAULT_OPTS="--color=bg+:#362d3d,bg:-1,spinner:#f472b6,hl:#f472b6,fg:#d4c7e1,header:#f472b6,info:#c084fc,pointer:#db2777,marker:#f9a8d4,fg+:#f9f8fb,prompt:#c084fc,hl+:#f472b6,border:#463753,label:#e7d0dd"
+export BAT_THEME="ansi"   # bat follows the terminal's T3 Chat ANSI colors
 
 # PATH
 export PATH="$HOME/.local/bin:$PNPM_HOME:$PNPM_HOME/bin:$BUN_INSTALL/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$HOME/.vimpkg/bin:${GOPATH}/bin:$HOME/.cargo/bin:/home/linuxbrew/.linuxbrew/bin:$PATH"

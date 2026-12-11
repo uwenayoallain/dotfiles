@@ -11,6 +11,7 @@ symlinks; manifests under `packages/` describe everything to install.
 install.sh             Orchestrator: parses flags, runs lib/ modules in order
 setup.sh               Stow only (no installing), with backups
 bin/snapshot.sh        Reads the live system, reports drift from the manifests
+bin/t3chat-theme       T3 Chat palette for GNOME, terminals, browsers and Antigravity
 
 lib/                   One module per concern, sourced by install.sh
   common.sh            Colors, print_*, run/shielded, manifest readers

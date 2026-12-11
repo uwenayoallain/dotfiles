@@ -31,3 +31,5 @@
 [submodule "tpm"]
 	path = tmux/tmux/plugins/tpm
 	url = https://github.com/tmux-plugins/tpm
+[submodule "tmux/tmux/plugins/catppuccin-tmux"]
+	ignore = untracked

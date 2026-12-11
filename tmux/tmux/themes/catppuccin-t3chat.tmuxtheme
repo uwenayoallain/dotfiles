@@ -1,0 +1,17 @@
+# T3 Chat (dark) for omerxx/catppuccin-tmux. tmux.conf links this file into the
+# plugin directory and sets @catppuccin_flavour to t3chat.
+# WARNING: hex colors can't contain capital letters
+
+thm_bg="#1f1a24"
+thm_fg="#f9f8fb"
+thm_cyan="#5eead4"
+thm_black="#171018"
+thm_gray="#29232d"
+thm_magenta="#db2777"
+thm_pink="#f472b6"
+thm_red="#f43f5e"
+thm_green="#86efac"
+thm_yellow="#fbbf24"
+thm_blue="#a5b4fc"
+thm_orange="#f59e0b"
+thm_black4="#463753"
