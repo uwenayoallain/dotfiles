@@ -1,0 +1,113 @@
+# Agent skills, installed into ~/.agents/skills by the skills CLI
+# (`npx skills add <source> -g`). lib/skills.sh installs whatever is missing,
+# one CLI call per source. `npx skills update -g` keeps them current.
+#
+# Format:  <skill>  <source>     (source is a GitHub owner/repo)
+
+
+vitest                             antfu/skills
+
+frontend-design                    anthropics/skills
+skill-creator                      anthropics/skills
+theme-factory                      anthropics/skills
+
+dithered                           bergside/awesome-design-skills
+
+favicon                            brianlovin/agent-config
+
+agents-sdk                         cloudflare/skills
+cloudflare                         cloudflare/skills
+cloudflare-email-service           cloudflare/skills
+cloudflare-one                     cloudflare/skills
+cloudflare-one-migrations          cloudflare/skills
+durable-objects                    cloudflare/skills
+sandbox-migrate-to-next            cloudflare/skills
+sandbox-next                       cloudflare/skills
+sandbox-stable                     cloudflare/skills
+turnstile-spin                     cloudflare/skills
+web-perf                           cloudflare/skills
+workers-best-practices             cloudflare/skills
+wrangler                           cloudflare/skills
+
+uncodixfy                          cyxzdev/Uncodixfy
+
+interface-design                   dammyjay93/interface-design
+
+install-anti-slop                  dmmulroy/anti-slop
+
+animate                            emilkowalski/skills
+animate-expo                       emilkowalski/skills
+animation-performance              emilkowalski/skills
+animation-vocabulary               emilkowalski/skills
+apple-design                       emilkowalski/skills
+ask-emil                           emilkowalski/skills
+ask-sonner                         emilkowalski/skills
+break-ui                           emilkowalski/skills
+choreograph                        emilkowalski/skills
+emil-design-eng                    emilkowalski/skills
+find-animation-opportunities       emilkowalski/skills
+fix-layout-shift                   emilkowalski/skills
+gestures                           emilkowalski/skills
+improve-animations                 emilkowalski/skills
+learn-taste                        emilkowalski/skills
+mobile-native                      emilkowalski/skills
+pick-ui-library                    emilkowalski/skills
+prototype                          emilkowalski/skills
+remove-animations                  emilkowalski/skills
+review-animations                  emilkowalski/skills
+write-swift                        emilkowalski/skills
+
+fallow                             fallow-rs/fallow-skills
+
+taste-design                       google-labs-code/stitch-skills
+
+code-review                        mattpocock/skills
+codebase-design                    mattpocock/skills
+grill-me                           mattpocock/skills
+grill-with-docs                    mattpocock/skills
+grilling                           mattpocock/skills
+handoff                            mattpocock/skills
+implement                          mattpocock/skills
+improve-codebase-architecture      mattpocock/skills
+research                           mattpocock/skills
+tdd                                mattpocock/skills
+
+appinsights-instrumentation        microsoft/azure-skills
+azure-ai                           microsoft/azure-skills
+azure-aigateway                    microsoft/azure-skills
+azure-cloud-migrate                microsoft/azure-skills
+azure-compliance                   microsoft/azure-skills
+azure-compute                      microsoft/azure-skills
+azure-deploy                       microsoft/azure-skills
+azure-diagnostics                  microsoft/azure-skills
+azure-kusto                        microsoft/azure-skills
+azure-messaging                    microsoft/azure-skills
+azure-prepare                      microsoft/azure-skills
+azure-quotas                       microsoft/azure-skills
+azure-resource-lookup              microsoft/azure-skills
+azure-resource-visualizer          microsoft/azure-skills
+azure-storage                      microsoft/azure-skills
+azure-upgrade                      microsoft/azure-skills
+azure-validate                     microsoft/azure-skills
+entra-app-registration             microsoft/azure-skills
+microsoft-foundry                  microsoft/azure-skills
+
+test-driven-development            obra/superpowers
+
+emilkowal-animations               pproenca/dot-skills
+
+coding-agent-docs-optimization     samber/developer-relations-skills
+
+improve                            shadcn/improve
+
+slowness-check                     uwenayoallain/skills
+
+vercel-composition-patterns        vercel-labs/agent-skills
+vercel-react-best-practices        vercel-labs/agent-skills
+web-design-guidelines              vercel-labs/agent-skills
+
+find-skills                        vercel-labs/skills
+
+turborepo                          vercel/turborepo
+
+javascript-testing-patterns        wshobson/agents

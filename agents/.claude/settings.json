@@ -2,20 +2,50 @@
   "permissions": {
     "defaultMode": "acceptEdits"
   },
+  "deniedMcpServers": [
+    {
+      "serverUrl": "https://mcp.render.com/*"
+    },
+    {
+      "serverUrl": "https://mcp.datadoghq.com/*"
+    }
+  ],
   "enabledPlugins": {
     "code-review@claude-plugins-official": true,
     "commit-commands@claude-plugins-official": true,
-    "context7@claude-plugins-official": false,
+    "context7@claude-plugins-official": true,
     "feature-dev@claude-plugins-official": true,
     "frontend-design@claude-plugins-official": true,
     "typescript-lsp@claude-plugins-official": true,
-    "posthog@claude-plugins-official": false
+    "posthog@claude-plugins-official": false,
+    "vercel@claude-plugins-official": true,
+    "cloudflare@cloudflare": true,
+    "render@render-plugin": true,
+    "slowness-check@uwenayoallain": true
   },
   "extraKnownMarketplaces": {
     "claude-plugins-official": {
       "source": {
         "source": "github",
         "repo": "anthropics/claude-plugins-official"
+      }
+    },
+    "cloudflare": {
+      "source": {
+        "source": "github",
+        "repo": "cloudflare/skills"
+      }
+    },
+    "render-plugin": {
+      "source": {
+        "source": "github",
+        "repo": "render-oss/render-plugin-claude-code"
+      }
+    },
+    "uwenayoallain": {
+      "source": {
+        "source": "github",
+        "repo": "uwenayoallain/skills"
       }
     }
   },
@@ -31,6 +61,7 @@
   },
   "tui": "fullscreen",
   "skipDangerousModePermissionPrompt": true,
+  "theme": "dark",
   "verbose": true,
   "inputNeededNotifEnabled": true,
   "agentPushNotifEnabled": true

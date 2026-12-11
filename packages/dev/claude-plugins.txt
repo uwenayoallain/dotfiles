@@ -14,3 +14,15 @@ feature-dev@claude-plugins-official
 frontend-design@claude-plugins-official
 typescript-lsp@claude-plugins-official
 posthog@claude-plugins-official
+
+# Own skills: https://github.com/uwenayoallain/skills
+marketplace uwenayoallain uwenayoallain/skills
+
+slowness-check@uwenayoallain
+
+# Platform plugins: each brings its own skills and MCP server
+marketplace cloudflare cloudflare/skills
+marketplace render-plugin render-oss/render-plugin-claude-code
+
+cloudflare@cloudflare
+render@render-plugin

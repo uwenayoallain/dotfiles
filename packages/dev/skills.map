@@ -1,11 +1,14 @@
 # Agent skill fan-out.
 #
-# The skills themselves live once in ~/.agents/skills (stowed from skills/).
-# Each agent then gets symlinks to the subset it should see. This is how the
-# current machine is already wired; lib/skills.sh just makes it reproducible.
+# The skills live once in ~/.agents/skills (installed from skills.txt). The
+# skills CLI links them into Claude Code by itself; this map covers the other
+# agents and trims what Claude Code should not see.
 #
-# Format:  <skills-dir relative to $HOME>: <skill> [<skill>...]  |  all
+# Format:  <skills-dir relative to $HOME>: <skill>... | all [!<skill>...]
+#
+#   all        every skill in the store
+#   !<skill>   make sure that skill is NOT linked there
 
-.claude/skills: find-skills frontend-design improve skill-creator turborepo
-.gemini/skills: all
-.config/opencode/skills: find-skills frontend-design skill-creator
+.claude/skills: all !dithered !favicon !find-skills !grill-me !grill-with-docs !vercel-composition-patterns !vercel-react-best-practices
+.gemini/skills: animation-vocabulary apple-design dithered emil-design-eng find-animation-opportunities find-skills frontend-design grill-me improve improve-animations pick-ui-library review-animations skill-creator turborepo
+.copilot/skills: find-skills frontend-design interface-design skill-creator theme-factory web-design-guidelines

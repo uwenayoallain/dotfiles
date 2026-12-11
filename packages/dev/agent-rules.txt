@@ -1,0 +1,5 @@
+# Always-on rules that ship next to a skill repository. Each line is the URL
+# of an installer that writes a short rule into every agent's global
+# instruction file (lib/skills.sh, attach_agent_rules).
+
+https://raw.githubusercontent.com/uwenayoallain/skills/main/install.sh
