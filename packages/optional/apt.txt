@@ -12,3 +12,7 @@ linux-modules-nvidia-580-generic-hwe-24.04
 ntfs-3g
 nvidia-driver-580
 zfsutils-linux
+
+# Intel hardware video decoding (VA-API), and the tool that verifies it
+intel-media-va-driver
+vainfo

@@ -1,0 +1,208 @@
+#!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# screen-privacy-watch
+#
+# Keeps this machine quiet and dark while you are connected from another one,
+# and puts it back exactly the way it was when you disconnect.
+#
+#   client connects   -> panel backlight 0, speaker silent, audio to the client
+#   client disconnects-> after RESTORE_DELAY seconds: brightness back, the
+#                        sink that was default before the session is default
+#                        again (normally the laptop speaker)
+#
+# Audio design
+#   While a client is connected the default sink is switched to the virtual
+#   sink "RemoteAudio". GNOME Remote Desktop captures that sink, so sound
+#   reaches the remote client. The virtual sink is not looped to the laptop
+#   speaker, so the room stays silent.
+#
+#   When the last client disconnects the sink that was default before the
+#   session is made default again, so volume keys, mute state and playback
+#   behave exactly like a normal local session. The virtual sink stays looped
+#   to the speaker as a safety net for streams that were explicitly pinned to
+#   it during the remote session.
+#
+# Started automatically as the systemd user unit screen-privacy-watch.service.
+# ---------------------------------------------------------------------------
+set -u
+
+RESTORE_DELAY=${RESTORE_DELAY:-5}
+INTERVAL=${INTERVAL:-1}
+PRIVACY=${PRIVACY:-"$(dirname "$0")/screen-privacy"}
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+
+NULLSINK=RemoteAudio
+# The built-in speaker's sink. Its name depends on the sound card, so it is
+# looked up when first needed (PipeWire may not be up yet when this starts).
+# Set SPEAKER in the unit's environment to pin one.
+SPEAKER=${SPEAKER:-}
+STATE="$XDG_RUNTIME_DIR/screen-privacy-watch.darkened"
+PREV_SINK_STATE="$XDG_RUNTIME_DIR/screen-privacy-watch.previous-sink"
+
+log() { echo "$*"; }
+
+# Fills SPEAKER: the first ALSA sink named like a speaker, else the first ALSA
+# sink at all. Returns 1 while PipeWire has none.
+resolve_speaker() {
+    [ -n "$SPEAKER" ] && return 0
+    local sinks
+    sinks=$(wpctl status -n 2>/dev/null | sed -n '/Sinks:/,/Sources:/p' | grep -oE 'alsa_output\.[^ ]+')
+    SPEAKER=$(grep -i -m1 speaker <<< "$sinks")
+    [ -n "$SPEAKER" ] || SPEAKER=$(head -n1 <<< "$sinks")
+    [ -n "$SPEAKER" ]
+}
+
+connected() {
+    ss -Htn state established '( sport = :3389 )' 2>/dev/null | grep -q .
+}
+
+sink_exists() {
+    pw-cli ls Node 2>/dev/null | grep -q "node.name = \"$NULLSINK\""
+}
+
+ensure_sink() {
+    sink_exists && return 0
+    pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=$NULLSINK node.description=\"Remote Audio (RDP)\" media.class=Audio/Sink audio.position=[FL FR] object.linger=true monitor.channel-volumes=true }" >/dev/null 2>&1
+    sleep 1
+    sink_exists
+}
+
+node_id_by_name() {
+    wpctl status -n 2>/dev/null \
+        | sed -n '/Sinks:/,/Sources:/p' \
+        | grep -F ". $1 " \
+        | head -n1 \
+        | sed -E 's/^[^0-9]*([0-9]+)\..*/\1/'
+}
+
+node_exists() {
+    [ -n "$(node_id_by_name "$1")" ]
+}
+
+default_sink_name() {
+    wpctl inspect @DEFAULT_AUDIO_SINK@ 2>/dev/null \
+        | sed -n 's/.*node.name = "\(.*\)"/\1/p' \
+        | head -n1
+}
+
+set_default_sink() {
+    local name=$1 id
+    [ -n "$name" ] || return 1
+    [ "$(default_sink_name)" = "$name" ] && return 0
+    id=$(node_id_by_name "$name")
+    [ -n "$id" ] || return 1
+    wpctl set-default "$id" >/dev/null 2>&1
+}
+
+unmute_null_sink() {
+    local id
+    id=$(node_id_by_name "$NULLSINK")
+    [ -n "$id" ] && wpctl set-mute "$id" 0 >/dev/null 2>&1
+}
+
+loopback_on() {
+    resolve_speaker || return 0
+    pw-link "$NULLSINK:monitor_FL" "$SPEAKER:playback_FL" 2>/dev/null
+    pw-link "$NULLSINK:monitor_FR" "$SPEAKER:playback_FR" 2>/dev/null
+}
+
+loopback_off() {
+    resolve_speaker || return 0
+    pw-link -d "$NULLSINK:monitor_FL" "$SPEAKER:playback_FL" 2>/dev/null
+    pw-link -d "$NULLSINK:monitor_FR" "$SPEAKER:playback_FR" 2>/dev/null
+}
+
+remember_local_sink() {
+    local cur
+    cur=$(default_sink_name)
+    if [ -n "$cur" ] && [ "$cur" != "$NULLSINK" ]; then
+        printf '%s\n' "$cur" > "$PREV_SINK_STATE"
+    fi
+}
+
+local_sink_name() {
+    local prev=
+    [ -s "$PREV_SINK_STATE" ] && prev=$(cat "$PREV_SINK_STATE")
+    if [ -n "$prev" ] && [ "$prev" != "$NULLSINK" ] && node_exists "$prev"; then
+        printf '%s\n' "$prev"
+    else
+        printf '%s\n' "$SPEAKER"
+    fi
+}
+
+go_remote() {
+    ensure_sink || return 1
+    remember_local_sink
+    unmute_null_sink
+    set_default_sink "$NULLSINK" || return 1
+    loopback_off
+}
+
+go_local() {
+    local sink
+    resolve_speaker || true
+    sink=$(local_sink_name)
+    set_default_sink "$sink" || set_default_sink "$SPEAKER" || true
+    # Streams pinned to the virtual sink stay audible through the loopback.
+    unmute_null_sink
+    loopback_on
+    rm -f "$PREV_SINK_STATE"
+}
+
+restore_local() {
+    go_local
+    if [ -f "$STATE" ]; then
+        $PRIVACY off && log "session ended; panel restored, sound back on the local speaker"
+        rm -f "$STATE"
+    fi
+}
+
+was_connected=0
+idle_ticks=0
+
+# Start from a sane state.
+if connected; then
+    go_remote || log "warning: could not prepare the RemoteAudio sink"
+    $PRIVACY on && echo 1 > "$STATE"
+    was_connected=1
+    log "already connected; panel darkened, local sound off"
+else
+    go_local
+fi
+
+cleanup() { restore_local; exit 0; }
+trap cleanup TERM INT
+
+while :; do
+    if connected; then
+        if [ "$was_connected" -eq 0 ]; then
+            go_remote || log "warning: could not prepare the RemoteAudio sink"
+            $PRIVACY on && echo 1 > "$STATE"
+            log "client connected; panel darkened, local sound off"
+            was_connected=1
+        fi
+        idle_ticks=0
+    else
+        if [ "$was_connected" -eq 1 ]; then
+            idle_ticks=$((idle_ticks + INTERVAL))
+            if [ "$idle_ticks" -ge "$RESTORE_DELAY" ]; then
+                restore_local
+                was_connected=0
+                idle_ticks=0
+            fi
+        else
+            # Self-heal if the virtual sink somehow became the default again
+            # (WirePlumber restart, manual switch, stale saved state).
+            idle_ticks=$((idle_ticks + INTERVAL))
+            if [ "$idle_ticks" -ge 30 ]; then
+                if [ "$(default_sink_name)" = "$NULLSINK" ]; then
+                    go_local
+                else
+                    loopback_on
+                fi
+                idle_ticks=0
+            fi
+        fi
+    fi
+    sleep "$INTERVAL"
+done

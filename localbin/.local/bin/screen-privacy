@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# screen-privacy - keep the host's own panel dark while RDP stays usable
+#
+#   screen-privacy on       panel goes black, display output stays ACTIVE
+#                              so the remote view keeps working
+#   screen-privacy off      restore normal brightness
+#   screen-privacy status   show the current state
+#
+# Why brightness=0 and not DPMS: GNOME Remote Desktop mirrors the desktop that
+# is on the panel. Switching the output off (DPMS / lid close) makes the remote
+# picture black or drops it. Setting the backlight to 0 keeps the compositor
+# rendering, so nobody standing at the laptop sees anything, but the RDP client
+# still gets a live picture.
+#
+# A one-line udev rule lets the desktop user write the backlight without sudo
+# (/etc/udev/rules.d/90-backlight.rules, written by lib/remote.sh).
+# ---------------------------------------------------------------------------
+set -euo pipefail
+
+B=/sys/class/backlight/intel_backlight
+[ -d "$B" ] || B=$(ls -d /sys/class/backlight/* 2>/dev/null | head -n1)
+if [ -z "${B:-}" ] || [ ! -d "$B" ]; then
+    echo "No backlight device found (desktop or external monitor only?)" >&2
+    exit 1
+fi
+
+# Remember the last normal brightness so "off" restores something sensible.
+STATE="${XDG_RUNTIME_DIR:-/tmp}/screen-privacy.brightness"
+
+case "${1:-status}" in
+    on)
+        # Remember a real brightness value, so "off" can put it back exactly.
+        cur=$(cat "$B/brightness" 2>/dev/null || echo 0)
+        if [ "$cur" -gt 0 ]; then
+            echo "$cur" > "$STATE"
+        fi
+        echo 0 > "$B/brightness"
+        ;;
+    off)
+        v=30000
+        [ -s "$STATE" ] && v=$(cat "$STATE")
+        [ "$v" -gt 0 ] || v=30000
+        echo "$v" > "$B/brightness"
+        ;;
+    status)
+        printf 'brightness=%s actual=%s max=%s power=%s\n' \
+            "$(cat "$B/brightness")" "$(cat "$B/actual_brightness")" \
+            "$(cat "$B/max_brightness")" "$(cat "$B/bl_power")"
+        ;;
+    *)
+        echo "usage: $0 on|off|status" >&2
+        exit 2
+        ;;
+esac

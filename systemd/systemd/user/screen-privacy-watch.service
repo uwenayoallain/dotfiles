@@ -1,0 +1,13 @@
+[Unit]
+Description=Darken the panel while a remote desktop client is connected
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/screen-privacy-watch
+Restart=always
+RestartSec=5
+
+# No [Install] section on purpose: the stow module enables every unit of this
+# repo that has one, and this belongs only on machines set up for remote
+# access. lib/remote.sh wires it to default.target instead.
