@@ -1,0 +1,274 @@
+#!/usr/bin/env bash
+# Update T3 Code: the pinned t3 runtime (and its background service, when one
+# is installed) plus the desktop app, whether it is an AppImage or a deb.
+#
+#   t3-update            update everything
+#   t3-update --check    report versions and available updates only
+#
+# The AppImage is replaced in place so the path in ~/.t3/bin/t3 and the
+# desktop entries keep working. A deb install is updated with apt.
+
+set -eo pipefail
+
+REPO="pingdotgg/t3code"
+APP_DIR="$HOME/Applications"
+CACHE_DIR="$HOME/.cache/t3code-updater"
+CHECK_ONLY=0
+STATUS=0
+
+shopt -s nullglob
+
+usage() {
+    cat <<'EOF'
+Usage: t3-update [--check]
+
+  --check   Print installed and available versions, do not change anything.
+  -h, --help
+EOF
+}
+
+for arg in "$@"; do
+    case "$arg" in
+        --check)
+            CHECK_ONLY=1
+            ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+for command in curl jq sha256sum; do
+    command -v "$command" > /dev/null 2>&1 \
+        || { echo "t3-update: $command is required" >&2; exit 1; }
+done
+
+appimage_version() {
+    local app=$1 tmp desktop version
+    tmp=$(mktemp -d)
+    if ! ( cd "$tmp" && "$app" --appimage-extract '*.desktop' > /dev/null 2>&1 ); then
+        rm -rf "$tmp"
+        return 1
+    fi
+    desktop=$(find "$tmp/squashfs-root" -maxdepth 1 -name '*.desktop' -print -quit 2>/dev/null || true)
+    if [ -z "$desktop" ]; then
+        rm -rf "$tmp"
+        return 1
+    fi
+    version=$(sed -n 's/^X-AppImage-Version=//p' "$desktop" | head -n 1)
+    rm -rf "$tmp"
+    [ -n "$version" ] && printf '%s\n' "$version"
+}
+
+find_appimage() {
+    local wrapper="$HOME/.t3/bin/t3"
+    local app=""
+    if [ -f "$wrapper" ]; then
+        app=$(sed -n "s/^app='\(.*\)'$/\1/p" "$wrapper" | head -n 1)
+        if [ -n "$app" ] && [ -x "$app" ]; then
+            printf '%s\n' "$app"
+            return 0
+        fi
+    fi
+    local apps=("$APP_DIR"/T3-Code*.AppImage)
+    [ "${#apps[@]}" -gt 0 ] || return 1
+    app=${apps[0]}
+    local candidate
+    for candidate in "${apps[@]}"; do
+        [ "$candidate" -nt "$app" ] && app=$candidate
+    done
+    printf '%s\n' "$app"
+}
+
+channel_of() {
+    case "$1" in
+        *nightly.*)
+            printf 'nightly\n'
+            ;;
+        *preview.*)
+            printf 'preview\n'
+            ;;
+        *)
+            printf 'stable\n'
+            ;;
+    esac
+}
+
+release_asset() {
+    local channel=$1 kind=$2 arch=$3
+    curl -fsSL --max-time 30 \
+        -H 'Accept: application/vnd.github+json' \
+        -H 'User-Agent: t3-update' \
+        "https://api.github.com/repos/$REPO/releases?per_page=40" \
+        | jq -r --arg channel "$channel" --arg kind "$kind" --arg arch "$arch" '
+            [ .[]
+              | select(.draft == false)
+              | select(
+                  if $channel == "nightly" then (.tag_name | contains("-nightly."))
+                  elif $channel == "preview" then (.tag_name | contains("-preview."))
+                  else (.prerelease == false)
+                  end)
+              | . as $release
+              | $release.assets[]
+              | select(
+                  if $kind == "appimage" then
+                    (.name | startswith("T3-Code-") and endswith("-" + $arch + ".AppImage"))
+                  else
+                    (.name | startswith("T3-Code-") and endswith("-" + $arch + ".deb"))
+                  end)
+              | [$release.tag_name, .name, .browser_download_url, (.digest // "")]
+              | @tsv
+            ][0] // empty'
+}
+
+arch=$(uname -m)
+case "$arch" in
+    x86_64 | amd64)
+        appimage_arch=x86_64
+        deb_arch=amd64
+        ;;
+    aarch64 | arm64)
+        appimage_arch=arm64
+        deb_arch=arm64
+        ;;
+    *)
+        echo "Unsupported architecture: $arch" >&2
+        exit 1
+        ;;
+esac
+
+verify_sha256() {
+    local file=$1 digest=$2 tag=$3 asset=$4 expected actual sums
+    expected=${digest#sha256:}
+    if [ -z "$expected" ]; then
+        sums=$(curl -fsSL --max-time 30 \
+            "https://github.com/$REPO/releases/download/$tag/SHA256SUMS" 2>/dev/null || true)
+        expected=$(printf '%s\n' "$sums" \
+            | awk -v name="$asset" '$2 == name || $2 == "*" name { print $1; exit }')
+    fi
+    if [ -z "$expected" ]; then
+        echo "Warning: no SHA256 checksum published for $asset" >&2
+        return 0
+    fi
+    actual=$(sha256sum "$file" | cut -d' ' -f1)
+    if [ "$actual" != "$expected" ]; then
+        echo "Checksum mismatch for $asset" >&2
+        return 1
+    fi
+}
+
+# 1. The t3 runtime and background service.
+if command -v t3 > /dev/null 2>&1; then
+    cli_version=$(t3 --version 2>/dev/null | sed -n 's/^t3 v//p' | head -n 1)
+    if [ "$CHECK_ONLY" -eq 1 ]; then
+        echo "T3 CLI: ${cli_version:-unknown}"
+    else
+        echo "Updating the t3 runtime..."
+        t3 update -y || STATUS=1
+    fi
+fi
+
+# 2. The desktop app. A deb install wins over an AppImage if both exist.
+deb_pkg=""
+if command -v dpkg-query > /dev/null 2>&1; then
+    for pkg in t3code t3-code; do
+        if dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q 'install ok installed'; then
+            deb_pkg=$pkg
+            break
+        fi
+    done
+fi
+
+if [ -n "$deb_pkg" ]; then
+    installed=$(dpkg-query -W -f='${Version}' "$deb_pkg")
+    channel=$(channel_of "$installed")
+    release=$(release_asset "$channel" deb "$deb_arch" || true)
+    if [ -z "$release" ]; then
+        echo "No $channel T3 Code deb release found for $deb_arch" >&2
+        STATUS=1
+    else
+        IFS=$'\t' read -r tag asset_name asset_url digest <<< "$release"
+        latest=${tag#v}
+        deb_latest=$(printf '%s' "$latest" | sed 's/-/~/')
+        if ! dpkg --compare-versions "$installed" lt "$deb_latest"; then
+            if [ "$installed" = "$deb_latest" ]; then
+                echo "T3 Code deb $installed is already installed"
+            else
+                echo "T3 Code deb $installed is newer than $latest; not downgrading"
+            fi
+        elif [ "$CHECK_ONLY" -eq 1 ]; then
+            echo "T3 Code deb $installed -> $latest available"
+        else
+            tmp=$(mktemp -d)
+            trap 'rm -rf "$tmp"' EXIT
+            echo "Downloading T3 Code $latest..."
+            if curl -fL --retry 3 --connect-timeout 15 --progress-bar \
+                -o "$tmp/$asset_name" "$asset_url" \
+                && verify_sha256 "$tmp/$asset_name" "$digest" "$tag" "$asset_name"; then
+                sudo apt install -y --allow-unauthenticated "$tmp/$asset_name" || STATUS=1
+            else
+                STATUS=1
+            fi
+        fi
+    fi
+else
+    app=$(find_appimage || true)
+    if [ -z "$app" ]; then
+        echo "No T3 Code desktop AppImage found; skipped the desktop update"
+    else
+        installed=$(appimage_version "$app" || true)
+        if [ -z "$installed" ]; then
+            echo "Could not read the version of $app" >&2
+            STATUS=1
+        else
+            channel=$(channel_of "$installed")
+            release=$(release_asset "$channel" appimage "$appimage_arch" || true)
+            if [ -z "$release" ]; then
+                echo "No $channel T3 Code AppImage release found for $appimage_arch" >&2
+                STATUS=1
+            else
+                IFS=$'\t' read -r tag asset_name asset_url digest <<< "$release"
+                latest=${tag#v}
+                newest=$(printf '%s\n%s\n' "$installed" "$latest" | sort -V | tail -n 1)
+                if [ "$latest" = "$installed" ]; then
+                    echo "T3 Code desktop $installed is already installed"
+                elif [ "$newest" = "$installed" ]; then
+                    echo "T3 Code desktop $installed is newer than $latest; not downgrading"
+                elif [ "$CHECK_ONLY" -eq 1 ]; then
+                    echo "T3 Code desktop $installed -> $latest available"
+                else
+                    tmp=$(mktemp -d "$APP_DIR/.t3-update.XXXXXX")
+                    trap 'rm -rf "$tmp"' EXIT
+                    echo "Downloading T3 Code $latest..."
+                    if ! curl -fL --retry 3 --connect-timeout 15 --progress-bar \
+                        -o "$tmp/$asset_name" "$asset_url" \
+                        || ! verify_sha256 "$tmp/$asset_name" "$digest" "$tag" "$asset_name"; then
+                        STATUS=1
+                    else
+                        chmod 755 "$tmp/$asset_name"
+                        mv -f "$tmp/$asset_name" "$app"
+                        for entry in "$HOME"/.local/share/applications/*.desktop; do
+                            if grep -qF "Exec=$app" "$entry" 2>/dev/null \
+                                || grep -qF "TryExec=$app" "$entry" 2>/dev/null; then
+                                sed -i "s/$installed/$latest/g" "$entry"
+                            fi
+                        done
+                        rm -rf "$CACHE_DIR/pending"
+                        echo "T3 Code desktop updated to $latest"
+                        if pgrep -f -- "$app" > /dev/null 2>&1; then
+                            echo "Restart T3 Code to use $latest."
+                        fi
+                    fi
+                fi
+            fi
+        fi
+    fi
+fi
+
+exit "$STATUS"

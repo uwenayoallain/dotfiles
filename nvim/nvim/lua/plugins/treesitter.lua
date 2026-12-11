@@ -1,72 +1,41 @@
 -- [[ Configure Treesitter ]]
--- See `:help nvim-treesitter`
-require('nvim-treesitter.configs').setup {
-  -- Add languages to be installed here that you want installed for treesitter
-  ensure_installed = { 
-    'go', 'lua', 'python', 'rust', 'typescript', 'regex', 
-    'bash', 'markdown', 'markdown_inline', 'kdl', 'sql', 'org', 'terraform',
-    'html', 'css', 'javascript', 'yaml', 'json', 'toml',
-  },
-
-  highlight = { enable = true },
-  indent = { enable = true },
-  incremental_selection = {
-    enable = true,
-    keymaps = {
-      init_selection = '<c-space>',
-      node_incremental = '<c-space>',
-      scope_incremental = '<c-s>',
-      node_decremental = '<c-backspace>',
-    },
-  },
-  textobjects = {
-    select = {
-      enable = false,
-      lookahead = true, -- Automatically jump forward to textobj, similar to targets.vim
-      keymaps = {
-        -- You can use the capture groups defined in textobjects.scm
-        ['aa'] = '@parameter.outer',
-        ['ia'] = '@parameter.inner',
-        -- ['aF'] = '@function.outer',
-        -- ['iF'] = '@function.inner',
-        ['ac'] = '@class.outer',
-        ['ic'] = '@class.inner',
-        ['ii'] = '@conditional.inner',
-        ['ai'] = '@conditional.outer',
-        -- ['il'] = '@loop.inner',
-        -- ['al'] = '@loop.outer',
-        ['at'] = '@comment.outer',
-      },
-    },
-    move = {
-      enable = false,
-      set_jumps = true, -- whether to set jumps in the jumplist
-      goto_next_start = {
-        [']f'] = '@function.outer',
-        [']]'] = '@class.outer',
-      },
-      goto_next_end = {
-        [']F'] = '@function.outer',
-        [']['] = '@class.outer',
-      },
-      goto_previous_start = {
-        ['[f'] = '@function.outer',
-        ['[['] = '@class.outer',
-      },
-      goto_previous_end = {
-        ['[F'] = '@function.outer',
-        ['[]'] = '@class.outer',
-      },
-    },
-    swap = {
-      enable = true,
-      swap_next = {
-        ['<leader>a'] = '@parameter.inner',
-      },
-      swap_previous = {
-        ['<leader>A'] = '@parameter.inner',
-      },
-    },
-  },
+-- See `:help nvim-treesitter`. On the main branch the plugin only installs
+-- parsers and queries; Neovim does the highlighting itself.
+local parsers = {
+  'go', 'lua', 'python', 'rust', 'typescript', 'regex',
+  'bash', 'markdown', 'markdown_inline', 'kdl', 'sql', 'terraform',
+  'html', 'css', 'javascript', 'yaml', 'json', 'toml',
+  'jsdoc', 'htmldjango', 'java', 'xml', 'properties', 'dockerfile', 'nginx',
+  'make', 'gitignore', 'git_config', 'gitcommit', 'git_rebase', 'diff',
+  'vim', 'vimdoc', 'query',
 }
 
+-- Installs only what is missing, in the background.
+require('nvim-treesitter').install(parsers)
+
+vim.api.nvim_create_autocmd('FileType', {
+  group = vim.api.nvim_create_augroup('UserTreesitter', { clear = true }),
+  callback = function(args)
+    -- Fails quietly for filetypes with no parser (.env, .cmd), which keep
+    -- regular Vim syntax highlighting.
+    if not pcall(vim.treesitter.start, args.buf) then
+      return
+    end
+    vim.bo[args.buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+  end,
+})
+
+-- Incremental selection is built into Neovim 0.12 (`:help v_an`); these keep
+-- the old keys on top of it.
+vim.keymap.set('n', '<c-space>', 'van', { remap = true, desc = 'Select treesitter node' })
+vim.keymap.set('x', '<c-space>', 'an', { remap = true, desc = 'Grow selection' })
+vim.keymap.set('x', '<c-backspace>', 'in', { remap = true, desc = 'Shrink selection' })
+
+-- Swap function parameters
+require('nvim-treesitter-textobjects').setup({})
+vim.keymap.set('n', '<leader>a', function()
+  require('nvim-treesitter-textobjects.swap').swap_next('@parameter.inner')
+end, { desc = 'Swap parameter with next' })
+vim.keymap.set('n', '<leader>A', function()
+  require('nvim-treesitter-textobjects.swap').swap_previous('@parameter.inner')
+end, { desc = 'Swap parameter with previous' })

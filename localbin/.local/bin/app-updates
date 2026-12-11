@@ -1,0 +1,296 @@
+#!/usr/bin/env bash
+# Updates the apps no package manager owns, so `update` leaves nothing stale:
+#
+#   uv          every `uv tool` (poetry, fplai, browser-use...) and the
+#               uv-managed Pythons
+#   CLIs        coderabbit, cua-driver, duckdb, cloudflared, ngrok, each
+#               through its own updater (Node CLIs such as firebase are Vite+
+#               globals: install them with `vp i -g` and vp-update keeps them
+#               current)
+#   AppImages   GitHub-released AppImages in ~/Applications; the new file is
+#               dropped next to the old one and appimagelauncherd re-integrates
+#               it (menu entry, icon) on its own
+#   .debs       GitHub-released .debs with no apt repo (balenaEtcher,
+#               AppImageLauncher), installed through apt
+#   Helium      the /opt/helium tarball
+#
+# Apps that only update from inside themselves are listed at the end.
+#
+#   app-updates           update everything
+#   app-updates --check   only report what is out of date; changes nothing
+
+set -uo pipefail
+
+check=0
+case "${1:-}" in
+    --check) check=1 ;;
+    -h | --help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    "") ;;
+    *) echo "Usage: app-updates [--check]" >&2; exit 2 ;;
+esac
+
+APPS="$HOME/Applications"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/app-updates"
+mkdir -p "$STATE"
+fail=0
+
+ok() { printf '  \033[0;32m%s\033[0m\n' "$*"; }
+note() { printf '  \033[1;33m%s\033[0m\n' "$*"; }
+bad() { printf '  \033[0;31m%s\033[0m\n' "$*"; fail=1; }
+have() { command -v "$1" > /dev/null 2>&1; }
+section() { printf '\033[0;34m%s\033[0m\n' "$*"; }
+
+# newer A B: true when version B is newer than version A.
+newer() {
+    [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$2" ]
+}
+
+# release_json REPO: the latest GitHub release, through gh when logged in
+# (no rate limit worth mentioning), else the anonymous API.
+release_json() {
+    gh api "repos/$1/releases/latest" 2> /dev/null \
+        || curl -fsSL --max-time 20 "https://api.github.com/repos/$1/releases/latest"
+}
+
+# fetch URL DEST: download to DEST.part first so a dropped connection never
+# leaves a half-written app behind.
+fetch() {
+    curl -fL --progress-bar --retry 3 --max-time 900 -o "$2.part" "$1" && mv "$2.part" "$2"
+}
+
+# relink_menu PREFIX NEWPATH: point every menu entry that launches an
+# ~/Applications/PREFIX*.AppImage at the new file. appimagelauncherd fixes
+# its own entries, but some apps also write their own .desktop file with the
+# old file name baked in, which would leave a dead duplicate in the menu.
+relink_menu() {
+    local dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications" f
+    for f in "$dir"/*.desktop; do
+        [ -f "$f" ] || continue
+        grep -q "$APPS/$1[^\" ]*\\.AppImage" "$f" || continue
+        sed -i "s#$APPS/$1[^\" ]*\\.AppImage#$2#g" "$f"
+    done
+}
+
+# --- uv ---------------------------------------------------------------------
+
+section "uv tools and Pythons"
+if have uv; then
+    if [ "$check" -eq 1 ]; then
+        uv tool list --outdated 2> /dev/null | grep -v '^-' | sed 's/^/  /' || true
+    else
+        uv tool upgrade --all && ok "uv tools up to date" || bad "uv tool upgrade failed"
+        uv python upgrade && ok "uv Pythons up to date" || bad "uv python upgrade failed"
+    fi
+fi
+
+# --- Self-updating CLIs ------------------------------------------------------
+
+section "Standalone CLIs"
+if have coderabbit; then
+    if [ "$check" -eq 1 ]; then ok "coderabbit $(coderabbit --version 2> /dev/null) (self-updates)"
+    else coderabbit update > /dev/null && ok "coderabbit up to date" || bad "coderabbit update failed"; fi
+fi
+
+if have cua-driver; then
+    if [ "$check" -eq 1 ]; then cua-driver check-update 2>&1 | head -2 | sed 's/^/  /'
+    # Plain `update` only reports; --apply installs.
+    else cua-driver update --apply > /dev/null && ok "cua-driver up to date" || bad "cua-driver update failed"; fi
+fi
+
+if have duckdb; then
+    cur=$(duckdb --version 2> /dev/null | awk '{print $1}' | tr -d v)
+    new=$(release_json duckdb/duckdb | jq -r .tag_name | tr -d v)
+    if [ -z "$new" ] || [ "$new" = null ]; then
+        bad "duckdb: could not read the latest release"
+    elif ! newer "$cur" "$new"; then
+        ok "duckdb $cur is current"
+    elif [ "${cur%%.*}" != "${new%%.*}" ]; then
+        # A new major can write database files the duckdb Python package in
+        # your project venvs cannot open yet, so it waits for a deliberate yes.
+        note "duckdb $new is out ($cur installed). Major release: upgrade by hand when your"
+        note "  projects' duckdb packages are ready: curl https://install.duckdb.org | sh"
+    elif [ "$check" -eq 1 ]; then
+        note "duckdb $cur -> $new available"
+    else
+        curl -fsSL https://install.duckdb.org | sh > /dev/null && ok "duckdb updated to $new" || bad "duckdb update failed"
+    fi
+fi
+
+if have cloudflared; then
+    if [ "$check" -eq 1 ]; then ok "cloudflared $(cloudflared --version | awk '{print $3}') (self-updates)"
+    else
+        # Exit 11 means "updated, restart me"; 0 means already current.
+        sudo cloudflared update > /dev/null 2>&1
+        case $? in
+            0) ok "cloudflared up to date" ;;
+            11) ok "cloudflared updated" ;;
+            *) bad "cloudflared update failed" ;;
+        esac
+    fi
+fi
+
+if have ngrok; then
+    if [ "$check" -eq 1 ]; then ok "ngrok $(ngrok version | awk '{print $3}') (self-updates)"
+    else sudo ngrok update > /dev/null 2>&1 && ok "ngrok up to date" || bad "ngrok update failed"; fi
+fi
+
+# --- GitHub AppImages ---------------------------------------------------------
+# name | repo | regex for the release asset | glob for the installed file
+
+section "AppImages"
+appimages=(
+    "artcraft-launcher|storytold/craft-launcher|^artcraft-launcher-.*-linux-x86_64\\.AppImage$|artcraft-launcher-*.AppImage"
+    "gridcraft|storytold/gridcraft|^gridcraft-.*-linux-x86_64\\.AppImage$|gridcraft-*.AppImage"
+    "wordcraft|storytold/wordcraft|^wordcraft-.*-linux-x86_64\\.AppImage$|wordcraft-*.AppImage"
+    "Terax|crynta/terax-ai|^Terax_.*_amd64\\.AppImage$|Terax_*.AppImage"
+    "Recordly|webadderallorg/Recordly|^Recordly-linux-x64\\.AppImage$|Recordly-*.AppImage"
+)
+for entry in "${appimages[@]}"; do
+    IFS='|' read -r name repo pattern glob <<< "$entry"
+    shopt -s nullglob
+    installed=("$APPS"/$glob)
+    shopt -u nullglob
+    [ "${#installed[@]}" -gt 0 ] || continue
+
+    json=$(release_json "$repo") || { bad "$name: could not reach GitHub"; continue; }
+    tag=$(jq -r .tag_name <<< "$json")
+    new=${tag#v}
+    # The version this script installed last, else the one in the file name
+    # (Recordly's file name has none: its first run installs the latest).
+    cur=$(cat "$STATE/$name" 2> /dev/null \
+        || basename "${installed[0]}" | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)*' | head -1)
+    if [ -n "$cur" ] && ! newer "$cur" "$new"; then
+        ok "$name $cur is current"
+        continue
+    fi
+    if [ "$check" -eq 1 ]; then
+        note "$name ${cur:-unknown} -> $new available"
+        continue
+    fi
+    asset=$(jq -r --arg p "$pattern" '.assets[] | select(.name | test($p)) | .name' <<< "$json" | head -1)
+    url=$(jq -r --arg n "$asset" '.assets[] | select(.name == $n) | .browser_download_url' <<< "$json")
+    if [ -z "$asset" ]; then
+        bad "$name $new: no Linux AppImage in the release"
+        continue
+    fi
+    if fetch "$url" "$APPS/.$asset.new"; then
+        chmod +x "$APPS/.$asset.new"
+        rm -f "${installed[@]}"
+        mv "$APPS/.$asset.new" "$APPS/$asset"
+        printf '%s\n' "$new" > "$STATE/$name"
+        relink_menu "${glob%%\**}" "$APPS/$asset"
+        ok "$name updated to $new"
+    else
+        rm -f "$APPS/.$asset.new.part"
+        bad "$name download failed"
+    fi
+done
+
+# --- GitHub .debs without an apt repo ---------------------------------------
+# package | repo | regex for the release asset
+
+section "Packages without an apt repo"
+debs=(
+    "balena-etcher|balena-io/etcher|^balena-etcher_.*_amd64\\.deb$"
+    "appimagelauncher|TheAssassin/AppImageLauncher|^appimagelauncher_.*_amd64\\.deb$"
+)
+for entry in "${debs[@]}"; do
+    IFS='|' read -r pkg repo pattern <<< "$entry"
+    cur=$(dpkg-query -W -f='${Version}' "$pkg" 2> /dev/null) || continue
+    json=$(release_json "$repo") || { bad "$pkg: could not reach GitHub"; continue; }
+    asset=$(jq -r --arg p "$pattern" '.assets[] | select(.name | test($p)) | .name' <<< "$json" | head -1)
+    [ -n "$asset" ] || { bad "$pkg: no amd64 .deb in the latest release"; continue; }
+    # Version from the file name (name_VERSION_amd64.deb). dpkg turns the
+    # file name's "." before a git hash into "~", so compare with both as ".".
+    new=$(sed -E 's/^[^_]+_(.*)_amd64\.deb$/\1/' <<< "$asset")
+    if [ "${cur//\~/.}" = "$new" ] || ! newer "${cur//\~/.}" "$new"; then
+        ok "$pkg $cur is current"
+        continue
+    fi
+    if [ "$check" -eq 1 ]; then
+        note "$pkg $cur -> $new available"
+        continue
+    fi
+    tmp=$(mktemp -d)
+    url=$(jq -r --arg n "$asset" '.assets[] | select(.name == $n) | .browser_download_url' <<< "$json")
+    if fetch "$url" "$tmp/$asset" && sudo apt-get install -y "$tmp/$asset" > /dev/null; then
+        ok "$pkg updated to $new"
+    else
+        bad "$pkg update failed"
+    fi
+    rm -rf "$tmp"
+done
+
+# --- Helium (/opt tarball) ---------------------------------------------------
+
+if [ -x /opt/helium/chrome ]; then
+    section "Helium"
+    cur=$(/opt/helium/chrome --version 2> /dev/null | awk '{print $2}')
+    if json=$(release_json imputnet/helium-linux); then
+        new=$(jq -r .tag_name <<< "$json")
+        if ! newer "$cur" "$new"; then
+            ok "Helium $cur is current"
+        elif [ "$check" -eq 1 ]; then
+            note "Helium $cur -> $new available"
+        else
+            url=$(jq -r '.assets[] | select(.name | test("x86_64_linux\\.tar\\.xz$")) | .browser_download_url' <<< "$json" | head -1)
+            tmp=$(mktemp -d)
+            if [ -n "$url" ] && fetch "$url" "$tmp/helium.tar.xz" \
+                && tar -xJf "$tmp/helium.tar.xz" -C "$tmp" \
+                && dir=$(find "$tmp" -mindepth 1 -maxdepth 1 -type d | head -1) \
+                && [ -x "$dir/chrome" ]; then
+                # Swap whole directories: a running Helium keeps its open
+                # files, and a failed copy never leaves a half-updated browser.
+                if sudo rm -rf /opt/helium.old && sudo mv /opt/helium /opt/helium.old; then
+                    if sudo cp -a "$dir" /opt/helium && sudo chown -R root:root /opt/helium; then
+                        sudo rm -rf /opt/helium.old
+                        ok "Helium updated to $new"
+                    else
+                        sudo rm -rf /opt/helium
+                        sudo mv /opt/helium.old /opt/helium
+                        bad "Helium update failed; the old version is back in place"
+                    fi
+                else
+                    bad "Helium update failed"
+                fi
+            else
+                bad "Helium download failed"
+            fi
+            rm -rf "$tmp"
+        fi
+    else
+        bad "Helium: could not reach GitHub"
+    fi
+fi
+
+# --- Shadowed copies ------------------------------------------------------------
+# Old hand-installed copies in /usr/local/bin of tools that Homebrew or Vite+
+# now own. Left behind they either hide the managed copy on PATH (bat, which
+# loses to /usr/local/bin) or sit there stale and confuse `which`.
+# tool | managed copy that replaced it
+
+shadowed=(
+    "bat|/home/linuxbrew/.linuxbrew/bin/bat|Homebrew"
+    "firebase|$HOME/.vite-plus/bin/firebase|Vite+"
+)
+for entry in "${shadowed[@]}"; do
+    IFS='|' read -r t managed owner <<< "$entry"
+    if [ -f "/usr/local/bin/$t" ] && [ -x "$managed" ]; then
+        if [ "$check" -eq 1 ]; then
+            note "/usr/local/bin/$t is an old copy; $owner's is the one kept current"
+        else
+            sudo rm -f "/usr/local/bin/$t" && ok "removed old /usr/local/bin/$t ($owner's is used now)"
+        fi
+    fi
+done
+
+# --- Apps that update from inside themselves ----------------------------------
+
+section "Update these from inside the app"
+[ -f /opt/android-studio/product-info.json ] && note "Android Studio: Help > Check for Updates"
+dpkg-query -W rstudio > /dev/null 2>&1 && note "RStudio $(dpkg-query -W -f='${Version}' rstudio): Help > Check for Updates"
+[ -x /opt/tableplus/tableplus ] && note "TablePlus: Help > Check for Updates"
+dpkg-query -W xnview > /dev/null 2>&1 && note "XnView MP $(dpkg-query -W -f='${Version}' xnview): Help > Check for update"
+[ -d /opt/zen ] && ok "Zen updates itself"
+
+exit "$fail"

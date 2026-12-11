@@ -15,7 +15,7 @@
 #   docker         log rotation, build-cache GC, and every container under one
 #                  containers.slice whose memory/CPU ceilings are a share of
 #                  the host — survives container recreation, no compose edits
-#   power          keep power-profiles-daemon on `performance`
+#   power          keep power-profiles-daemon on `balanced`
 #   ollama         unload idle models, cap the service as a share of RAM
 #   gpu            hybrid-graphics laptops: NVIDIA GPU on-demand + runtime D3
 #   pl1            per-model Intel RAPL long-term power cap (thermal headroom)
@@ -108,14 +108,17 @@ reload_if_changed() {
 # --- System pieces ----------------------------------------------------------
 
 tune_sysctl() {
-    # swappiness 10: keep the desktop's working set in RAM and reclaim page
-    # cache first. The writeback limits are ratios, so they scale with RAM.
+    # Swap is zram first (compressed RAM), so swapping is cheap: swappiness
+    # 150 moves idle anonymous pages into zram instead of dropping useful page
+    # cache, and page-cluster 0 stops readahead that only helps disk swap.
+    # The writeback limits are ratios, so they scale with RAM.
     if write_root_file /etc/sysctl.d/99-desktop-perf.conf 0644 <<'EOF'
 # Managed by dotfiles (lib/tuning.sh).
-vm.swappiness = 10
+vm.swappiness = 150
 vm.vfs_cache_pressure = 50
 vm.dirty_ratio = 10
 vm.dirty_background_ratio = 5
+vm.page-cluster = 0
 EOF
     then
         run sudo sysctl -q -p /etc/sysctl.d/99-desktop-perf.conf || true
@@ -297,21 +300,30 @@ print(json.dumps(cfg, indent=2))
 tune_power() {
     command_exists powerprofilesctl || return 0
     # GNOME flips to power-saver on low battery and never flips back; on AC
-    # that pins the CPU near its base clock. Re-assert performance at boot.
+    # that pins the CPU near its base clock. Reset to balanced at boot and on
+    # every plug/unplug. Not performance: on this thin chassis it holds every
+    # core at full turbo, the CPU hits its thermal limit and throttles
+    # thousands of times an hour, which feels slower than balanced. The unit
+    # keeps its old name so existing installs update in place.
     write_root_file /etc/systemd/system/force-performance.service 0644 <<'EOF' || true
 [Unit]
-Description=Force power-profiles-daemon to performance
+Description=Reset power profile to balanced (undo GNOME's sticky power-saver)
 After=power-profiles-daemon.service
 Wants=power-profiles-daemon.service
 
 [Service]
 Type=oneshot
-RemainAfterExit=yes
+# No RemainAfterExit: the udev rule re-runs this with `systemctl start`.
 # Retry: PPD may not own its D-Bus name yet at boot.
-ExecStart=/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do /usr/bin/powerprofilesctl set performance && exit 0; sleep 2; done; exit 1'
+ExecStart=/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do /usr/bin/powerprofilesctl set balanced && exit 0; sleep 2; done; exit 1'
 
 [Install]
-WantedBy=multi-user.target
+# Not multi-user.target: newer PPD orders itself after multi-user.target, and
+# the resulting cycle makes systemd drop this unit at boot.
+WantedBy=graphical.target
+EOF
+    write_root_file /etc/udev/rules.d/90-power-profile-ac.rules 0644 <<'EOF' || true
+SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ACTION=="change", RUN+="/usr/bin/systemctl --no-block start force-performance.service"
 EOF
     reload_if_changed
     ensure_enabled force-performance.service

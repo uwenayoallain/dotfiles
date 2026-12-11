@@ -1,4 +1,3 @@
 # Snap packages. Append " --classic" or " --edge" after the name when needed.
 
 spotify
-libreoffice

@@ -32,6 +32,7 @@ git submodule update --init --recursive
 ./install.sh                    # core + dev + desktop (the default)
 ./install.sh --tier core        # headless box: shell and CLI tools only
 ./install.sh --tier optional    # NVIDIA driver, ZFS, filesystem tools
+./install.sh --only remote      # remote desktop over Tailscale (lib/remote.sh)
 ./install.sh --only apt,stow    # re-run just those modules
 ./install.sh --dry-run          # print every action, change nothing
 ./install.sh --list             # show tiers, package counts, and modules
@@ -45,6 +46,9 @@ git submodule update --init --recursive
 ./bin/snapshot.sh               # report drift between this PC and the repo
 ./bin/snapshot.sh --write       # pull live config and new packages back in
 ./bin/t3chat-theme              # T3 Chat colors for GNOME, terminals, browsers, Antigravity (--undo)
+./bin/apt-repos                 # re-add third-party apt repos, then apt update
+./bin/apt-repos --no-update     # only write the source files
+./bin/apt-repos --quiet         # only print when a repo is added
 ```
 
 ## Tiers
@@ -54,7 +58,7 @@ git submodule update --init --recursive
 | `core` | Shell, build tools, and the CLI utilities `.bashrc` depends on. Safe on a server. | `apt` `brew` `shell` `stow` |
 | `dev` | Docker, Node (Vite+), Java, AI CLIs, VS Code, agent skills. | `node` `apps` `vscode` `skills` |
 | `desktop` | Browsers, GUI apps, snaps, flatpaks, fonts, GNOME theme and settings. | `snap` `flatpak` `gnome` |
-| `optional` | Host-specific: NVIDIA driver, ZFS, NTFS/exFAT support. Never runs by default. | — |
+| `optional` | Host-specific: NVIDIA driver, ZFS, NTFS/exFAT support, remote desktop over Tailscale. Never runs by default. | `remote` |
 
 A tier scopes both the manifests *and* the modules, so `--tier core` on a
 headless box installs no SDKs, GUI apps, fonts, or desktop theme. `--only`
@@ -65,15 +69,19 @@ overrides this and runs exactly the modules you name.
 ```
 packages/<tier>/       # what to install — one file per package manager
   apt.txt  brew.txt  snap.txt  flatpak.txt
-  npm.txt  pnpm.txt  bun.txt  vscode.txt
+  npm.txt  pnpm.txt  bun.txt  uv.txt  vscode.txt
+  skills.txt           # agent skills and the repository each comes from
   skills.map           # which agent sees which skill
+  agent-rules.txt      # installers for always-on agent rules
   claude-plugins.txt   # Claude Code marketplaces and plugins
   manual.md            # apps that must be downloaded by hand
 
 lib/                   # install.sh modules, one per concern
   common.sh apt.sh brew.sh snap.sh node.sh
-  apps.sh shell.sh desktop.sh skills.sh stow.sh tuning.sh pick.sh private.sh
+  apps.sh shell.sh desktop.sh skills.sh stow.sh tuning.sh remote.sh pick.sh
+  private.sh
 
+bin/apt-repos          # re-add third-party apt repos without installing packages
 bin/snapshot.sh        # re-read the live system, report what drifted
 bin/t3chat-theme       # T3 Chat palette for GNOME, terminals, browsers and Antigravity
 dconf/                 # GNOME settings dumps, one file per dconf path
@@ -83,16 +91,16 @@ Everything else is a stow package whose directory mirrors its target path:
 
 | Package | Target | Contents |
 | --- | --- | --- |
-| `bashrc` | `$HOME` | `.bashrc`, `.bash_profile`, `.profile`, `.inputrc`, `.tmux.conf` |
+| `bashrc` | `$HOME` | `.bashrc`, `.bash_profile`, `.profile`, `.inputrc` |
 | `gitconfig` | `$HOME` | `.gitconfig` |
 | `ssh` | `$HOME` | `.ssh/config` |
-| `localbin` | `$HOME` | `.local/bin`: `pc-watch`, `pc-fix`, `pc-status`, `pc-freeze-guard`, `pc-background-gate`, `fix-pc-sleep`; `.local/lib/pc` shared gauges |
+| `localbin` | `$HOME` | `.local/bin`: `pc-watch`, `pc-fix`, `pc-status`, `pc-freeze-guard`, `pc-background-gate`, `fix-pc-sleep`, `vp-update`, `app-updates`, `screen-privacy`, `screen-privacy-watch`; `.local/lib/pc` shared gauges |
 | `agents` | `$HOME` | Claude and Gemini config files |
-| `skills` | `$HOME` | `.agents/skills` — the shared skill store |
+| `skills` | `$HOME` | `.agents/skills`: only the hand-written skills, the rest come from `skills.txt` |
 | `nvim` `tmux` `starship` `wezterm` | `$HOME/.config` | editor, multiplexer, prompt, terminal |
 | `vscode` | `$HOME/.config` | `Code/User` settings, keybindings, snippets, MCP |
 | `opencode` | `$HOME/.config` | `opencode.jsonc` |
-| `systemd` | `$HOME/.config` | `background.slice`, the freeze-guard timer, `pc-watch.service` |
+| `systemd` | `$HOME/.config` | `background.slice`, the freeze-guard timer, `pc-watch.service`, the daily `vp-update` timer (Vite+, Node and global CLIs; rolls Vite+ back if a tool stops running) |
 | `applications` | `$HOME/.local/share` | the PC Fix launcher, the pc-watch icon |
 
 ## Resource tuning
@@ -117,6 +125,7 @@ A user unit joins the batch pool with `Slice=background.slice`.
 
 | Command | What it does |
 | --- | --- |
+| `memory` (or `mem`) | Shortcut for this toolkit. No argument opens `pc-fix`; `memory status` shows the snapshot and `memory watch` refreshes it every 2 s. |
 | `pc-watch` (service) | Alerts only when you would feel it: apps waiting on memory or disk, a saturated CPU, memory about to run out, or a throttling CPU, held for 30 s (15 s if severe). At most one alert per 30 min, no "back to normal" popup. Buttons: **Fix it** and **Pause background jobs**. Alerts are logged to `~/.local/state/pc-watch/alerts.log`. |
 | `pc-fix` (also "PC Fix" in the app grid) | Lists the heavy hitters (apps grouped as systemd groups them, services, Docker containers, background jobs); tick what to stop and it reports the memory freed. Apps get a normal close first; the desktop, audio and terminals are never offered. |
 | `pc-status [--watch]` | One screen: smooth / getting heavy / lagging and why, usage bars, slice limits, heaviest apps, recent guard actions. |
@@ -152,18 +161,46 @@ override). Without it, the same output is printed plainly.
 
 ## Agent skills
 
-Skills live once in `~/.agents/skills` (stowed from `skills/`) and are
-symlinked into each agent's own directory. `packages/dev/skills.map` decides
-who sees what:
+Skills live once in `~/.agents/skills`. The [skills CLI](https://skills.sh)
+owns that store: `packages/dev/skills.txt` lists each skill with the GitHub
+repository it comes from, and `./install.sh --only skills` installs whatever
+is missing. Nothing is copied into this repo, so `npx skills update -g` can
+keep them current without creating drift.
 
 ```
-.claude/skills: find-skills frontend-design improve skill-creator turborepo
-.gemini/skills: all
-.config/opencode/skills: find-skills frontend-design skill-creator
+slowness-check                     uwenayoallain/skills
+turborepo                          vercel/turborepo
 ```
 
-Add a skill by dropping it in `skills/.agents/skills/<name>/`, listing it in
-`skills.map`, and running `./install.sh --only skills`.
+The CLI links every skill into Claude Code by itself.
+`packages/dev/skills.map` covers the other agents and trims the list:
+
+```
+.claude/skills: all !dithered !favicon
+.gemini/skills: find-skills frontend-design skill-creator
+```
+
+- **Add a published skill:** `npx skills add <owner>/<repo> -g`, then
+  `./bin/snapshot.sh --write` and file the new line from
+  `packages/unsorted/skills.txt` into `packages/dev/skills.txt`.
+- **Add a skill of your own that lives nowhere else:** put it in
+  `skills/.agents/skills/<name>/` and run `./setup.sh`.
+- **Always-on rules:** `packages/dev/agent-rules.txt` lists installers that
+  write a short rule into every agent's global instruction file.
+
+## Remote desktop over Tailscale
+
+`./install.sh --only remote` (or the `optional` tier) lets you reach this
+machine's GNOME session by RDP from another device on your tailnet:
+
+- Port 3389 accepts `tailscale0` and loopback only, and sshd listens on the
+  machine's Tailscale addresses only.
+- Closing the lid no longer suspends, so the session stays reachable.
+- `screen-privacy-watch` blacks the panel and sends sound to the client for
+  as long as one is connected, then restores both.
+
+It never stores a password. Finish with
+`grdctl rdp set-credentials <user> <password> && grdctl rdp enable`.
 
 ## Adding something new
 

@@ -34,9 +34,12 @@ ripgrep          # modern grep
 | `snap.txt` | `lib/snap.sh` | name, plus optional flags: `some-app --edge` |
 | `flatpak.txt` | `lib/snap.sh` | application ID, installed `--user` from flathub |
 | `npm.txt` `pnpm.txt` `bun.txt` | `lib/node.sh` | package spec |
+| `uv.txt` | `lib/apps.sh` | Python tool name, installed with `uv tool install` |
 | `vscode.txt` | `lib/desktop.sh` | `publisher.extension` |
 | `claude-plugins.txt` | `lib/skills.sh` | `marketplace <name> <repo>` or `plugin@marketplace` |
-| `skills.map` | `lib/skills.sh` | `<dir relative to $HOME>: <skill>... \| all` |
+| `skills.txt` | `lib/skills.sh` | `<skill>  <source>`, source being a GitHub `owner/repo` |
+| `skills.map` | `lib/skills.sh` | `<dir relative to $HOME>: <skill>... \| all [!<skill>...]` |
+| `agent-rules.txt` | `lib/skills.sh` | URL of an installer that takes `--check` and `--no-skills` |
 | `manual.md` | humans | apps with no scriptable download |
 
 ## Keeping it accurate
@@ -48,6 +51,10 @@ ripgrep          # modern grep
 
 Tier assignment is a judgement call, so `--write` never edits a tier file. It
 drops additions in `packages/unsorted/` (gitignored) for you to file by hand.
+
+The private overlay can keep personal tools out of the report: one
+`<manifest-name> <package>` per line in `~/.config/dotfiles/snapshot-ignore`
+(for example `uv my-own-tool`).
 
 Some packages legitimately show up as "in a manifest, not installed here" —
 things you want on a new machine but have not installed on this one. That is

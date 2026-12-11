@@ -9,18 +9,48 @@ apt_codename() {
     . /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}"
 }
 
-# True when some source file already points apt at <url>, whatever it is
-# named (.list or deb822 .sources, written by us, the vendor, or by hand).
-# A second entry for the same repo with a different Signed-By makes every
-# `apt update` fail, so presence is decided by URL, not by file name.
+# Major release number, for vendors whose suite is named after the Ubuntu
+# version rather than its codename (TablePlus: debian/24, debian/26).
+apt_release() {
+    . /etc/os-release && echo "${VERSION_ID%%.*}"
+}
+
+# True when some active source points apt at <url>, whatever it is named
+# (.list or deb822 .sources, written by us, the vendor, or by hand). Disabled
+# sources do not count: a release upgrade turns third-party repos off with
+# `Enabled: no`, a .disabled suffix, or a comment, and an update should turn
+# them back on. Presence is decided by URL, not file name, because a second
+# entry for the same repo with a different Signed-By makes every `apt update`
+# fail.
 repo_configured() {
-    local url=${1%/}
-    grep -rqsF -- "$url" /etc/apt/sources.list /etc/apt/sources.list.d/
+    local url=${1%/} file
+    while IFS= read -r file; do
+        case $file in
+            /etc/apt/sources.list|*.list|*.sources) ;;
+            *) continue ;;
+        esac
+        awk -v want="$url" '
+            BEGIN { RS = ""; FS = "\n" }
+            {
+                if (index($0, want) == 0) next
+                disabled = 0; active = 0
+                for (i = 1; i <= NF; i++) {
+                    line = $i
+                    if (tolower(line) ~ /^[[:space:]]*enabled:[[:space:]]*no([[:space:]]|$)/) disabled = 1
+                    if (line ~ /^[[:space:]]*deb(-src)?[[:space:]]/ && index(line, want)) active = 1
+                    if (line ~ /^[[:space:]]*URIs:[[:space:]]/ && index(line, want)) active = 1
+                }
+                if (active && !disabled) found = 1
+            }
+            END { exit(found ? 0 : 1) }
+        ' "$file" && return 0
+    done < <(grep -rlsF -- "$url" /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null)
+    return 1
 }
 
 # add_repo <name> <key-url> <source-line>
 # Downloads and dearmors the signing key, then writes the source list.
-# Skips entirely when the source file already exists.
+# Skips when the URL is already active in any source file.
 add_repo() {
     local name=$1 key_url=$2 source_line=$3
     local keyring="$KEYRINGS_DIR/$name.gpg"
@@ -28,7 +58,7 @@ add_repo() {
 
     local url
     url=$(grep -oE 'https?://[^ ]+' <<< "$source_line" | head -1)
-    if [ -f "$list" ] || repo_configured "$url"; then
+    if [ -n "$url" ] && repo_configured "$url"; then
         APT_REPOS_PRESENT=$(( ${APT_REPOS_PRESENT:-0} + 1 ))
         return 0
     fi
@@ -63,7 +93,7 @@ add_vendor_repo() {
     local name=$1 key=$2 keyring=$3 sources=$4 content=$5
     local url
     url=$(grep -oE 'https?://[^ ]+' <<< "$content" | head -1)
-    if [ -f "$sources" ] || repo_configured "$url"; then
+    if [ -n "$url" ] && repo_configured "$url"; then
         APT_REPOS_PRESENT=$(( ${APT_REPOS_PRESENT:-0} + 1 ))
         return 0
     fi
@@ -89,9 +119,10 @@ deb822() {
 }
 
 install_apt_repos() {
-    print_step "Configuring apt repositories"
-    local codename
+    [ "${APT_QUIET:-false}" = true ] || print_step "Configuring apt repositories"
+    local codename release
     codename=$(apt_codename)
+    release=$(apt_release)
     local arch
     arch=$(dpkg --print-architecture)
 
@@ -107,6 +138,10 @@ install_apt_repos() {
     add_repo docker \
         "https://download.docker.com/linux/ubuntu/gpg" \
         "deb [arch=$arch signed-by=$KEYRINGS_DIR/docker.gpg] https://download.docker.com/linux/ubuntu $codename stable"
+
+    add_repo github-cli \
+        "https://cli.github.com/packages/githubcli-archive-keyring.gpg" \
+        "deb [arch=$arch signed-by=$KEYRINGS_DIR/github-cli.gpg] https://cli.github.com/packages stable main"
 
     add_vendor_repo google-chrome "https://dl.google.com/linux/linux_signing_key.pub" \
         /usr/share/keyrings/google-chrome.gpg "$SOURCES_DIR/google-chrome.sources" \
@@ -132,7 +167,11 @@ Signed-By: /usr/share/keyrings/microsoft.gpg"
 
     add_repo tableplus \
         "https://deb.tableplus.com/apt.tableplus.com.gpg.key" \
-        "deb [arch=amd64 signed-by=$KEYRINGS_DIR/tableplus.gpg] https://deb.tableplus.com/debian/24 tableplus main"
+        "deb [arch=amd64 signed-by=$KEYRINGS_DIR/tableplus.gpg] https://deb.tableplus.com/debian/$release tableplus main"
+
+    add_repo cran \
+        "https://cloud.r-project.org/bin/linux/ubuntu/marutter_pubkey.asc" \
+        "deb [signed-by=$KEYRINGS_DIR/cran.gpg] https://cloud.r-project.org/bin/linux/ubuntu $codename-cran40/"
 
     add_repo claude-desktop \
         "https://downloads.claude.ai/claude-desktop/apt/stable/claude-desktop-archive-keyring.asc" \
@@ -159,8 +198,21 @@ Signed-By: /usr/share/keyrings/microsoft.gpg"
         /usr/share/keyrings/chatgpt-archive-keyring.gpg "$SOURCES_DIR/chatgpt.sources" \
         "$(deb822 ChatGPT https://persistent.oaistatic.com/codex-app-prod/linux/deb stable /usr/share/keyrings/chatgpt-archive-keyring.gpg)"
 
-    print_present "${APT_REPOS_PRESENT:-0}" "apt repositories"
-    if [ "${APT_NEEDS_UPDATE:-false}" = true ]; then
+    add_vendor_repo plexmediaserver "https://downloads.plex.tv/plex-keys/PlexSign.v2.key" \
+        /usr/share/keyrings/plexmediaserver.v2.gpg "$SOURCES_DIR/plexmediaserver.list" \
+        "deb [signed-by=/usr/share/keyrings/plexmediaserver.v2.gpg] https://repo.plex.tv/deb/ public main"
+
+    # Same keyring path and file the protonvpn-stable-release package uses.
+    add_vendor_repo protonvpn "https://repo.protonvpn.com/debian/public_key.asc" \
+        /usr/share/keyrings/protonvpn-stable-archive-keyring.gpg "$SOURCES_DIR/protonvpn-stable.sources" \
+        "Types: deb
+URIs: https://repo.protonvpn.com/debian
+Suites: stable
+Components: main
+Signed-By: /usr/share/keyrings/protonvpn-stable-archive-keyring.gpg"
+
+    [ "${APT_QUIET:-false}" = true ] || print_present "${APT_REPOS_PRESENT:-0}" "apt repositories"
+    if [ "${APT_NEEDS_UPDATE:-false}" = true ] && [ "${APT_SKIP_UPDATE:-false}" != true ]; then
         run sudo apt-get update -qq
     fi
     return 0

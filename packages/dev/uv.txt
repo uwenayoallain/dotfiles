@@ -1,0 +1,5 @@
+# Python command-line tools, each in its own environment (`uv tool install`).
+# `app-updates` keeps them current.
+
+poetry
+browser-use

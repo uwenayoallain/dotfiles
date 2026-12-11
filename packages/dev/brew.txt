@@ -3,3 +3,12 @@
 ffuf
 flyctl
 gobuster
+
+# Git history and large-file tooling
+git-filter-repo
+git-lfs
+# Notebooks, and the parser generator nvim-treesitter builds grammars with
+jupyterlab
+tree-sitter-cli
+# Static file server; lib/apps.sh falls back to a release binary without brew
+miniserve

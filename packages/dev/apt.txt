@@ -28,3 +28,9 @@ libffi-dev
 cifs-utils
 # Headless browser testing (Playwright/Puppeteer under xvfb)
 xvfb
+
+# R (RStudio itself is a hand download, see packages/desktop/manual.md)
+r-base
+# Python modules that system scripts import without a virtualenv
+python3-dotenv
+python3-evdev

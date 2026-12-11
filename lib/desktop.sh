@@ -9,11 +9,22 @@ DCONF_DIR="$DOTFILES_DIR/dconf"
 # either machine-specific (monitors, window positions) or a default.
 DCONF_PATHS=(
     /org/gnome/terminal/
+    /org/gnome/Ptyxis/
     /org/gnome/shell/extensions/tiling-assistant/
     /org/gnome/desktop/interface/
     /org/gnome/desktop/wm/keybindings/
     /org/gnome/settings-daemon/plugins/media-keys/
+    /org/gnome/shell/extensions/dash-to-dock/
+    /org/gnome/settings-daemon/plugins/power/
+    /org/gnome/desktop/session/
+    /org/gnome/desktop/sound/
+    /org/gnome/mutter/
+    /org/gnome/nautilus/preferences/
 )
+# Left out on purpose: desktop/input-sources (names input methods that may not
+# be installed), desktop/background and desktop/screensaver (file paths),
+# settings-daemon/plugins/color (stores the machine's coordinates), and
+# desktop/remote-desktop (certificate paths).
 
 dconf_file_for() {
     echo "$DCONF_DIR/$(echo "${1#/}" | tr '/' ':' | sed 's/:$//').ini"
@@ -26,7 +37,14 @@ dump_dconf() {
     for path in "${DCONF_PATHS[@]}"; do
         file=$(dconf_file_for "$path")
         if dconf dump "$path" > "$file" 2>/dev/null && [ -s "$file" ]; then
-            print_info "Dumped $path"
+            # This repo is public and the dump is loaded on other machines: a
+            # value holding a home path is personal and would not resolve.
+            if grep -qF "$HOME/" "$file"; then
+                rm -f "$file"
+                print_warning "$path holds a path under $HOME, not dumped"
+            else
+                print_info "Dumped $path"
+            fi
         else
             rm -f "$file"
         fi

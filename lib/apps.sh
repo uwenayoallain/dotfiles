@@ -83,7 +83,8 @@ install_balena_etcher() {
 
 install_miniserve() {
     # miniserve: a single-binary static file server (`miniserve <dir>`).
-    if [ -x "$HOME/.local/bin/miniserve" ]; then
+    # Homebrew has it too (packages/dev/brew.txt); either copy will do.
+    if command_exists miniserve; then
         mark_present "miniserve"
         return 0
     fi
@@ -121,6 +122,30 @@ install_appimagelauncher() {
     rm -f "$tmp_deb"
 }
 
+# Python command-line tools from packages/*/uv.txt, each in its own
+# environment under ~/.local/share/uv/tools with a launcher in ~/.local/bin.
+install_uv_tools() {
+    command_exists uv || { print_warning "uv not found, skipping its tools"; return 0; }
+
+    local files=()
+    tier_manifests files uv
+    [ ${#files[@]} -eq 0 ] && return 0
+    local tools=()
+    read_manifest tools "${files[@]}"
+
+    local tool installed
+    installed=$(uv tool list 2>/dev/null | awk '/^[a-z0-9]/ {print $1}' || true)
+    for tool in "${tools[@]}"; do
+        if grep -qxF -- "$tool" <<< "$installed"; then
+            mark_present "$tool"
+            continue
+        fi
+        print_info "uv: installing $tool..."
+        run uv tool install "$tool" || print_warning "uv tool install $tool failed, continuing"
+    done
+    return 0
+}
+
 install_apps() {
     print_step "Installing standalone applications"
     install_duckdb
@@ -128,6 +153,7 @@ install_apps() {
     install_antigravity_cli
     install_coderabbit
     install_miniserve
+    install_uv_tools
     install_appimagelauncher
     install_ollama
     if tier_active desktop; then install_balena_etcher; fi

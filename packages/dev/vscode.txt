@@ -83,3 +83,15 @@ wholroyd.jinja
 wix.vscode-import-cost
 yoavbls.pretty-ts-errors
 zhuangtongfa.material-theme
+
+# Flutter, Jupyter, Gradle and Codex voice input, added 2026-12
+alexisvt.flutter-snippets
+dart-code.dart-code
+dart-code.flutter
+ms-toolsai.jupyter
+ms-toolsai.jupyter-keymap
+ms-toolsai.jupyter-renderers
+ms-toolsai.vscode-jupyter-cell-tags
+ms-toolsai.vscode-jupyter-slideshow
+openai.codex-audio
+vscjava.vscode-gradle

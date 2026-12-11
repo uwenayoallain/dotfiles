@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+
+# Ensure every third-party apt repository in lib/apt.sh is configured, without
+# installing packages. The shell `update` command runs this before upgrading,
+# so a release upgrade that turns third-party sources off cannot leave the
+# machine without them.
+#
+#   ./bin/apt-repos              # add/re-enable missing repos, then apt-get update
+#   ./bin/apt-repos --no-update  # write the sources only; refresh them later
+#   ./bin/apt-repos --quiet      # only speak up when a repo is actually added
+#   ./bin/apt-repos --dry-run    # print what would be written
+
+set -eo pipefail
+
+DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=../lib/common.sh
+. "$DOTFILES_DIR/lib/common.sh"
+# shellcheck source=../lib/apt.sh
+. "$DOTFILES_DIR/lib/apt.sh"
+
+NO_UPDATE=false
+for arg in "$@"; do
+    case $arg in
+        --dry-run) DRY_RUN=true ;;
+        --no-update) NO_UPDATE=true ;;
+        --quiet) APT_QUIET=true ;;
+        -h|--help)
+            sed -n '3,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        *)
+            print_error "Unknown option: $arg"
+            exit 1
+            ;;
+    esac
+done
+
+if [ "$NO_UPDATE" = true ]; then
+    APT_SKIP_UPDATE=true
+fi
+
+install_apt_repos

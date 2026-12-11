@@ -31,5 +31,5 @@ zip
 
 # Compressed RAM swap; sized by lib/tuning.sh
 systemd-zram-generator
-p7zip-full
+7zip
 sshpass

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Launch the installed T3 Code desktop AppImage, wherever its updater put it.
+# The old t3-code symlink pointed at a fixed filename that no longer exists.
+
+set -eo pipefail
+
+shopt -s nullglob
+
+apps=("$HOME"/Applications/T3-Code*.AppImage)
+if [ "${#apps[@]}" -eq 0 ]; then
+    if command -v t3code > /dev/null 2>&1; then
+        exec t3code "$@"
+    fi
+    echo "T3 Code AppImage not found in $HOME/Applications" >&2
+    exit 127
+fi
+
+app=${apps[0]}
+for candidate in "${apps[@]}"; do
+    if [ "$candidate" -nt "$app" ]; then
+        app=$candidate
+    fi
+done
+
+if [ "${1:-}" = "--print-app" ]; then
+    printf '%s\n' "$app"
+    exit 0
+fi
+
+exec "$app" "$@"

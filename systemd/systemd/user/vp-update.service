@@ -1,0 +1,13 @@
+# Daily Vite+ self-upgrade and global-package update. See
+# ~/.local/bin/vp-update. Deliberately not in background.slice: the freeze
+# guard may stop units there mid-run, and an interrupted install leaves a
+# stale lock and a missing binary behind.
+[Unit]
+Description=Update Vite+, Node and the global CLIs
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/vp-update
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=30min

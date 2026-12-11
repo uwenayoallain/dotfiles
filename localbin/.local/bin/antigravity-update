@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# Update the hand-installed Google Antigravity hub app from Google's official
+# release tarball. Google's Linux build is not an AppImage, so its built-in
+# electron-updater cannot install updates itself.
+#
+#   antigravity-update            update if a newer release exists
+#   antigravity-update --check    report the installed and available versions
+#
+# The app lives in ~/Applications/Antigravity. User data stays in
+# ~/.config/Antigravity and is not touched.
+
+set -eo pipefail
+
+APP_DIR="${ANTIGRAVITY_DIR:-$HOME/Applications/Antigravity}"
+RELEASES_URL="https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/releases"
+TARBALL_BASE="https://storage.googleapis.com/antigravity-public/antigravity-hub"
+CHECK_ONLY=0
+
+usage() {
+    cat <<'EOF'
+Usage: antigravity-update [--check]
+
+  --check   Print the installed and latest versions, do not download anything.
+  -h, --help
+EOF
+}
+
+for arg in "$@"; do
+    case "$arg" in
+        --check)
+            CHECK_ONLY=1
+            ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+for command in curl jq node tar; do
+    command -v "$command" > /dev/null 2>&1 \
+        || { echo "antigravity-update: $command is required" >&2; exit 1; }
+done
+
+[ -d "$APP_DIR" ] || {
+    echo "Antigravity is not installed at $APP_DIR"
+    exit 0
+}
+
+# Read the version out of an Electron app.asar without extracting it.
+asar_version() {
+    node - "$1" <<'NODE'
+const fs = require("fs");
+const file = process.argv[2];
+const fd = fs.openSync(file, "r");
+const head = Buffer.alloc(16);
+fs.readSync(fd, head, 0, 16, 0);
+const headerSize = head.readUInt32LE(12);
+const headerBytes = Buffer.alloc(headerSize);
+fs.readSync(fd, headerBytes, 0, headerSize, 16);
+const header = JSON.parse(headerBytes.toString("utf8"));
+const base = 8 + head.readUInt32LE(4);
+let version = "";
+const walk = (node, path = "") => {
+    if (node.files) {
+        for (const [name, child] of Object.entries(node.files)) {
+            walk(child, `${path}/${name}`);
+        }
+        return;
+    }
+    if (path !== "/package.json" || node.unpacked) return;
+    const data = Buffer.alloc(node.size);
+    fs.readSync(fd, data, 0, node.size, base + Number(node.offset));
+    version = JSON.parse(data.toString("utf8")).version || "";
+};
+walk(header);
+process.stdout.write(version);
+NODE
+}
+
+installed_version=$(asar_version "$APP_DIR/resources/app.asar") || {
+    echo "Could not read the installed Antigravity version from $APP_DIR/resources/app.asar" >&2
+    exit 1
+}
+[ -n "$installed_version" ] || {
+    echo "Could not read the installed Antigravity version" >&2
+    exit 1
+}
+
+release=$(curl -fsSL --max-time 30 "$RELEASES_URL") || {
+    echo "Could not fetch the Antigravity release list" >&2
+    exit 1
+}
+latest_version=$(printf '%s' "$release" | jq -r '.[0].version // empty')
+execution_id=$(printf '%s' "$release" | jq -r '.[0].execution_id // empty')
+[ -n "$latest_version" ] && [ -n "$execution_id" ] || {
+    echo "The Antigravity release list did not contain a version" >&2
+    exit 1
+}
+
+if [ "$installed_version" = "$latest_version" ]; then
+    echo "Antigravity $installed_version is already installed"
+    exit 0
+fi
+
+newest=$(printf '%s\n%s\n' "$installed_version" "$latest_version" | sort -V | tail -n 1)
+if [ "$newest" = "$installed_version" ]; then
+    echo "Antigravity $installed_version is newer than the published $latest_version; not downgrading"
+    exit 0
+fi
+
+if [ "$CHECK_ONLY" -eq 1 ]; then
+    echo "Antigravity $installed_version -> $latest_version available"
+    exit 0
+fi
+
+if pgrep -f -- "$APP_DIR/antigravity" > /dev/null 2>&1; then
+    echo "Antigravity is running; close it and run update again to install $latest_version"
+    exit 0
+fi
+
+case "$(uname -m)" in
+    x86_64 | amd64)
+        arch=linux-x64
+        ;;
+    aarch64 | arm64)
+        arch=linux-arm
+        ;;
+    *)
+        echo "Unsupported architecture: $(uname -m)" >&2
+        exit 1
+        ;;
+esac
+
+url="$TARBALL_BASE/$latest_version-$execution_id/$arch/Antigravity.tar.gz"
+
+tmp=$(mktemp -d "$HOME/Applications/.antigravity-update.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+
+echo "Downloading Antigravity $latest_version..."
+curl -fL --retry 3 --connect-timeout 15 --progress-bar \
+    -o "$tmp/Antigravity.tar.gz" "$url"
+tar -xzf "$tmp/Antigravity.tar.gz" -C "$tmp"
+
+new_dir=$(find "$tmp" -mindepth 1 -maxdepth 1 -type d -print -quit)
+[ -n "$new_dir" ] && [ -x "$new_dir/antigravity" ] || {
+    echo "The Antigravity tarball did not contain an app directory" >&2
+    exit 1
+}
+new_version=$(asar_version "$new_dir/resources/app.asar") || {
+    echo "Could not read the downloaded Antigravity version" >&2
+    exit 1
+}
+[ "$new_version" = "$latest_version" ] || {
+    echo "Downloaded Antigravity $new_version, expected $latest_version" >&2
+    exit 1
+}
+
+backup="$APP_DIR.old.$$"
+mv "$APP_DIR" "$backup"
+if ! mv "$new_dir" "$APP_DIR"; then
+    mv "$backup" "$APP_DIR"
+    echo "Could not install Antigravity $latest_version; restored the previous version" >&2
+    exit 1
+fi
+
+# The tarball ships chrome-sandbox unprivileged. Reuse the existing
+# root-owned setuid helper when it is the same build, otherwise fix it with
+# sudo. Without this Chromium's setuid sandbox refuses to start.
+new_sandbox="$APP_DIR/chrome-sandbox"
+old_sandbox="$backup/chrome-sandbox"
+if [ -f "$new_sandbox" ] && [ -f "$old_sandbox" ] \
+    && [ "$(sha256sum "$new_sandbox" | cut -d' ' -f1)" = "$(sha256sum "$old_sandbox" | cut -d' ' -f1)" ]; then
+    rm -f "$new_sandbox"
+    mv "$old_sandbox" "$new_sandbox"
+elif [ -f "$new_sandbox" ]; then
+    owner=$(stat -c '%U:%G' "$new_sandbox")
+    mode=$(stat -c '%a' "$new_sandbox")
+    if [ "$owner" != "root:root" ] || [ "$mode" != "4755" ]; then
+        if ! { sudo chown root:root "$new_sandbox" && sudo chmod 4755 "$new_sandbox"; }; then
+            echo "Warning: could not make $new_sandbox setuid root." >&2
+            echo "Antigravity may fail to start; run:" >&2
+            echo "  sudo chown root:root '$new_sandbox' && sudo chmod 4755 '$new_sandbox'" >&2
+        fi
+    fi
+fi
+
+rm -rf "$backup" || true
+echo "Antigravity updated to $latest_version"

@@ -10,6 +10,7 @@ symlinks; manifests under `packages/` describe everything to install.
 ```
 install.sh             Orchestrator: parses flags, runs lib/ modules in order
 setup.sh               Stow only (no installing), with backups
+bin/apt-repos          Re-add third-party apt repos without installing packages
 bin/snapshot.sh        Reads the live system, reports drift from the manifests
 bin/t3chat-theme       T3 Chat palette for GNOME, terminals, browsers and Antigravity
 
@@ -19,17 +20,19 @@ lib/                   One module per concern, sourced by install.sh
   brew.sh              Linuxbrew + formulae + fzf key bindings
   snap.sh              Snap and Flatpak
   node.sh              Vite+ (Node versions), pnpm, bun, global packages
-  apps.sh              DuckDB, Claude Code, Antigravity CLI, Ollama, miniserve, AppImageLauncher
+  apps.sh              DuckDB, Claude Code, Antigravity CLI, Ollama, miniserve, AppImageLauncher, uv tools
   shell.sh             Oh My Bash, TPM, fonts, GNOME Terminal theme
   desktop.sh           dconf dump/load, VS Code extensions
-  skills.sh            Agent skill fan-out, Claude Code plugins
+  skills.sh            Agent skills from skills.txt, fan-out, always-on rules, Claude Code plugins
   stow.sh              Package->target map, conflict backup, user services
   tuning.sh            Resource limits sized from this host's RAM/cores
+  remote.sh            Remote desktop over Tailscale (optional tier)
   pick.sh              --pick checklists (gum via cli-kit, whiptail fallback)
   private.sh           Clone and run the private overlay's install.sh
 
-packages/<tier>/       Manifests: apt, brew, snap, flatpak, npm, pnpm, bun,
-                       vscode, skills.map, claude-plugins.txt, manual.md
+packages/<tier>/       Manifests: apt, brew, snap, flatpak, npm, pnpm, bun, uv,
+                       vscode, skills.txt, skills.map, agent-rules.txt,
+                       claude-plugins.txt, manual.md
 dconf/                 GNOME settings dumps, one file per dconf path
 ```
 
@@ -42,6 +45,7 @@ see the table in `README.md`.
 ./install.sh [--tier core,dev,desktop,optional] [--only <modules>]
              [--dry-run] [--list] [--no-stow]
 ./setup.sh [--dry-run] [--unstow]
+./bin/apt-repos [--dry-run] [--no-update] [--quiet]
 ./bin/snapshot.sh [--write]
 ```
 
@@ -77,8 +81,11 @@ or `:Lazy sync` for plugin changes.
 - **A package:** add the line to `packages/<tier>/<manager>.txt`.
 - **A config file:** put it in the right stow package, then add a
   `repo:live` entry to `CONFIG_PAIRS` in `bin/snapshot.sh` so drift is caught.
-- **A skill:** drop it in `skills/.agents/skills/<name>/`, list it in
-  `packages/dev/skills.map`, run `./install.sh --only skills`.
+- **A skill:** install it with `npx skills add <owner>/<repo> -g` and add its
+  `<skill>  <source>` line to `packages/dev/skills.txt`. Never copy a
+  published skill into this repo: the skills CLI owns `~/.agents/skills`, and
+  a stowed copy would overwrite what it installed. Only a skill with no
+  upstream goes in `skills/.agents/skills/<name>/`.
 - **A new install step:** add a function to the right `lib/` module, then wire
   it into `MODULES` and `main()` in `install.sh`.
 

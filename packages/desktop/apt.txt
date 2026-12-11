@@ -37,3 +37,14 @@ network-manager-openconnect-gnome
 # Fonts web pages and documents expect
 fonts-liberation
 fonts-noto-color-emoji
+
+# Desktop apps added 2026-12
+cbonsai
+libreoffice-calc
+libsecret-tools
+gnome-shell-extension-prefs
+plexmediaserver
+proton-vpn-gnome-desktop
+# Remote desktop over Tailscale (set up by lib/remote.sh, optional tier)
+gnome-remote-desktop
+iptables

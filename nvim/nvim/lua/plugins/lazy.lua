@@ -1,6 +1,6 @@
 -- Install lazylazy
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
-if not vim.loop.fs_stat(lazypath) then
+if not vim.uv.fs_stat(lazypath) then
   vim.fn.system({
     "git",
     "clone",
@@ -101,6 +101,11 @@ require('lazy').setup({
           Snacks.toggle.treesitter():map("<leader>uT")
           Snacks.toggle.option("background", { off = "light", on = "dark", name = "Dark Background" }):map("<leader>ub")
           Snacks.toggle.inlay_hints():map("<leader>uh")
+          Snacks.toggle({
+            name = "Render Markdown",
+            get = function() return require("render-markdown").get() end,
+            set = function(state) require("render-markdown").set(state) end,
+          }):map("<leader>um")
         end,
       })
     end,
@@ -108,7 +113,10 @@ require('lazy').setup({
   {
     'MeanderingProgrammer/markdown.nvim',
     main = "render-markdown",
-    opts = {},
+    opts = {
+      -- No LaTeX parser or converter installed, and no maths in these docs.
+      latex = { enabled = false },
+    },
     name = 'render-markdown', -- Only needed if you have another plugin named markdown.nvim
     dependencies = { 'nvim-treesitter/nvim-treesitter', 'nvim-tree/nvim-web-devicons' }, -- if you use the mini.nvim suite
   },
@@ -148,6 +156,9 @@ require('lazy').setup({
     cmd = { "MarkdownPreviewToggle", "MarkdownPreview", "MarkdownPreviewStop" },
     ft = { "markdown" },
     build = function() vim.fn["mkdp#util#install"]() end,
+    keys = {
+      { "<leader>P", "<cmd>MarkdownPreviewToggle<cr>", ft = "markdown", desc = "Markdown Preview in Browser" },
+    },
   },
   "preservim/vim-pencil",
   {
@@ -272,7 +283,8 @@ require('lazy').setup({
         end,
       })
     end,
-  },  { -- LSP Configuration & Plugins
+  },
+  { -- LSP Configuration & Plugins
     'neovim/nvim-lspconfig',
     dependencies = {
       -- Automatically install LSPs to stdpath for neovim
@@ -343,12 +355,14 @@ require('lazy').setup({
   },
 
   { -- Highlight, edit, and navigate code
+    -- main is the branch that supports Neovim 0.12; master is frozen and its
+    -- injection directives crash on 0.12, switching highlighting off.
     'nvim-treesitter/nvim-treesitter',
-    build = function()
-      pcall(require('nvim-treesitter.install').update { with_sync = true })
-    end,
+    branch = 'main',
+    lazy = false,
+    build = ':TSUpdate',
     dependencies = {
-      'nvim-treesitter/nvim-treesitter-textobjects',
+      { 'nvim-treesitter/nvim-treesitter-textobjects', branch = 'main' },
     }
   },
 
@@ -373,7 +387,7 @@ require('lazy').setup({
   'tpope/vim-sleuth', -- Detect tabstop and shiftwidth automatically
 
   -- Fuzzy Finder (files, lsp, etc)
-  { 'nvim-telescope/telescope.nvim', branch = '0.1.x', dependencies = { 'nvim-lua/plenary.nvim' } },
+  { 'nvim-telescope/telescope.nvim', version = '*', dependencies = { 'nvim-lua/plenary.nvim' } },
   'nvim-telescope/telescope-symbols.nvim',
   -- Fuzzy Finder Algorithm which requires local dependencies to be built. Only load if `make` is available
   { 'nvim-telescope/telescope-fzf-native.nvim', build = 'make', cond = vim.fn.executable 'make' == 1 },

@@ -1,6 +1,7 @@
 # Core Homebrew formulae — the CLI tools the shell config depends on.
 # Removing any of these degrades .bashrc aliases or prompt.
 
+bat
 direnv
 eza
 fd

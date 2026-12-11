@@ -1,4 +1,7 @@
-# Global npm packages, installed against the NVM-managed Node LTS.
+# Global npm packages, installed with `vp install -g` against the Vite+
+# default Node. vp-update.timer keeps them current. pnpm and yarn are Vite+
+# shims, so they are not listed here.
 
 @openai/codex        codex
-yarn                 yarn
+vercel               vercel
+firebase-tools       firebase

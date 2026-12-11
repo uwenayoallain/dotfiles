@@ -234,6 +234,45 @@ update() {
     local YELLOW='\033[1;33m'
     local NC='\033[0m' # No Color
 
+    local assume_yes=0
+    local arg
+    for arg in "$@"; do
+        case "$arg" in
+            -y | --yes | --assume-yes)
+                assume_yes=1
+                ;;
+            -h | --help)
+                echo "Usage: update [-y|--yes]"
+                echo ""
+                echo "  -y, --yes   Auto-confirm prompts (apt/dpkg, Homebrew, corepack, T3 Code)"
+                echo "  -h, --help  Show this help"
+                return 0
+                ;;
+            *)
+                echo -e "${RED}Unknown option: $arg${NC}" >&2
+                echo "Usage: update [-y|--yes]" >&2
+                return 2
+                ;;
+        esac
+    done
+
+    # Prefix commands with each tool's non-interactive switch when -y is
+    # given. sudo may still ask for a password; -y cannot answer that.
+    local -a apt_env=()
+    local -a apt_dpkg_opts=()
+    local -a brew_env=()
+    local -a brew_upgrade_opts=()
+    local -a corepack_env=()
+    if [ "$assume_yes" -eq 1 ]; then
+        apt_env=(env DEBIAN_FRONTEND=noninteractive)
+        apt_dpkg_opts=(-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+        # Homebrew 7 defaults to ask mode. NONINTERACTIVE=1 alone is not
+        # enough; HOMEBREW_NO_ASK and --yes cover brew upgrade.
+        brew_env=(env NONINTERACTIVE=1 HOMEBREW_NO_ASK=1)
+        brew_upgrade_opts=(--yes)
+        corepack_env=(env COREPACK_ENABLE_DOWNLOAD_PROMPT=0)
+    fi
+
     local status_apt=0
     local status_brew=0
     local status_omb=0
@@ -243,16 +282,68 @@ update() {
     local status_gh=0
     local status_pnpm=0
     local status_bun=0
+    local status_t3=0
+    local status_antigravity=0
+    local status_snap=0
+    local status_agents=0
+    local status_vp=0
+    local status_apps=0
+
+    # Locate the dotfiles checkout for helper scripts and apt repos.
+    local dotfiles_dir=""
+    if [ -n "${BASH_SOURCE[0]:-}" ]; then
+        dotfiles_dir=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")
+    fi
+    [ -x "$dotfiles_dir/bin/apt-repos" ] || dotfiles_dir="$HOME/dotfiles"
 
     echo -e "${BLUE}========================================${NC}"
     echo -e "${BLUE}   Updating All Systems${NC}"
     echo -e "${BLUE}========================================${NC}"
     echo ""
+    if [ "$assume_yes" -eq 1 ]; then
+        echo -e "${YELLOW}Auto-confirm enabled (-y)${NC}"
+        echo ""
+    fi
 
-    # Check network connectivity
-    if ! ping -c 1 8.8.8.8 &> /dev/null; then
+    # Check network connectivity. Never rely on ICMP: routers routinely drop
+    # pings, and an IPv6-only link has no IPv4 route to 8.8.8.8 even though
+    # DNS and HTTPS work fine. Probe HTTP(S) instead, the way the package
+    # managers below actually will, and accept success from any endpoint.
+    local net_ok=1
+    local probe
+    local probes=(https://github.com https://registry.npmjs.org http://archive.ubuntu.com)
+    if command -v curl &> /dev/null; then
+        for probe in "${probes[@]}"; do
+            if curl -fsSI -o /dev/null --connect-timeout 3 --max-time 6 "$probe" 2>/dev/null; then
+                net_ok=0
+                break
+            fi
+        done
+    elif command -v wget &> /dev/null; then
+        for probe in "${probes[@]}"; do
+            if wget -q --spider --timeout=5 "$probe" 2>/dev/null; then
+                net_ok=0
+                break
+            fi
+        done
+    fi
+    # Resolvers are often reachable when HTTP is filtered; if DNS answers,
+    # let the individual steps report their own failures.
+    if [ "$net_ok" -ne 0 ] && getent hosts archive.ubuntu.com &> /dev/null; then
+        net_ok=0
+    fi
+    if [ "$net_ok" -ne 0 ]; then
         echo -e "${RED}[ERROR] No internet connection detected.${NC}"
         return 1
+    fi
+
+    # GitHub has no IPv6 addresses. When IPv4 is down, the git/gh/uv steps
+    # below are guaranteed to fail, so warn once instead of silently
+    # burning through their retries.
+    if command -v curl &> /dev/null \
+        && ! curl -4 -fsSI -o /dev/null --connect-timeout 3 --max-time 5 https://github.com 2>/dev/null; then
+        echo -e "${YELLOW}[WARN] IPv4 connectivity looks down. GitHub has no IPv6, so${NC}"
+        echo -e "${YELLOW}       Oh My Bash, Neovim, uv and gh updates may fail.${NC}"
     fi
 
     # Helper function for retries
@@ -277,8 +368,15 @@ update() {
 
     # 1. APT
     if command -v apt &> /dev/null; then
-        echo -e "${BLUE}[1/9] Updating APT repositories...${NC}"
-        if sudo apt update && sudo apt upgrade -y --fix-missing; then
+        echo -e "${BLUE}[1/15] Updating APT repositories...${NC}"
+        # An Ubuntu release upgrade disables third-party repos. Put every repo
+        # in the dotfiles back before refreshing, or apt will never see them.
+        if [ -x "$dotfiles_dir/bin/apt-repos" ]; then
+            "$dotfiles_dir/bin/apt-repos" --no-update --quiet \
+                || echo -e "${YELLOW}Could not reconcile the apt repos; continuing${NC}"
+        fi
+        if sudo "${apt_env[@]}" apt update \
+            && sudo "${apt_env[@]}" apt upgrade -y --fix-missing "${apt_dpkg_opts[@]}"; then
             echo -e "${GREEN}APT update complete${NC}"
         else
             echo -e "${RED}APT update failed${NC}"
@@ -289,8 +387,8 @@ update() {
 
     # 2. Homebrew
     if command -v brew &> /dev/null; then
-        echo -e "${BLUE}[2/9] Updating Homebrew...${NC}"
-        if retry brew update && brew upgrade; then
+        echo -e "${BLUE}[2/15] Updating Homebrew...${NC}"
+        if retry "${brew_env[@]}" brew update && "${brew_env[@]}" brew upgrade "${brew_upgrade_opts[@]}"; then
             echo -e "${GREEN}Homebrew update complete${NC}"
         else
             echo -e "${RED}Homebrew update failed after retries${NC}"
@@ -302,7 +400,7 @@ update() {
 
     # 3. Oh My Bash
     if [ -d "$OSH" ]; then
-        echo -e "${BLUE}[3/9] Updating Oh My Bash...${NC}"
+        echo -e "${BLUE}[3/15] Updating Oh My Bash...${NC}"
         [ -f "$OSH/log/update.lock" ] && rm -f "$OSH/log/update.lock"
         [ -d "$OSH/log/update.lock" ] && rm -rf "$OSH/log/update.lock"
 
@@ -317,7 +415,7 @@ update() {
 
     # 4. Tmux plugins
     if [ -d "$HOME/.tmux/plugins/tpm" ]; then
-        echo -e "${BLUE}[4/9] Updating Tmux plugins...${NC}"
+        echo -e "${BLUE}[4/15] Updating Tmux plugins...${NC}"
         if retry "$HOME/.tmux/plugins/tpm/bin/update_plugins" all; then
             echo -e "${GREEN}Tmux plugins update complete${NC}"
         else
@@ -329,7 +427,7 @@ update() {
 
     # 5. Neovim plugins
     if command -v nvim &> /dev/null; then
-        echo -e "${BLUE}[5/9] Updating Neovim plugins...${NC}"
+        echo -e "${BLUE}[5/15] Updating Neovim plugins...${NC}"
         if retry nvim --headless "+Lazy! sync" +qa; then
             echo -e "${GREEN}Neovim plugins update complete${NC}"
         else
@@ -341,7 +439,7 @@ update() {
 
     # 6. UV
     if command -v uv &> /dev/null; then
-        echo -e "${BLUE}[6/9] Updating uv...${NC}"
+        echo -e "${BLUE}[6/15] Updating uv...${NC}"
         if [[ "$(command -v uv)" == *"/home/linuxbrew/.linuxbrew/bin/uv" ]]; then
             echo -e "${YELLOW}uv is managed by Homebrew, skipping self-update...${NC}"
             status_uv=0
@@ -356,7 +454,7 @@ update() {
 
     # 7. GitHub CLI Extensions
     if command -v gh &> /dev/null; then
-        echo -e "${BLUE}[7/9] Updating GitHub CLI Extensions...${NC}"
+        echo -e "${BLUE}[7/15] Updating GitHub CLI Extensions...${NC}"
         if retry gh extension upgrade --all; then
             echo -e "${GREEN}GH extensions update complete${NC}"
         else
@@ -368,9 +466,9 @@ update() {
 
     # 8. pnpm
     if command -v pnpm &> /dev/null; then
-        echo -e "${BLUE}[8/9] Updating pnpm...${NC}"
+        echo -e "${BLUE}[8/15] Updating pnpm...${NC}"
         if command -v corepack &> /dev/null; then
-            if retry corepack install -g pnpm@latest; then
+            if retry "${corepack_env[@]}" corepack install -g pnpm@latest; then
                 echo -e "${GREEN}pnpm update complete (via corepack)${NC}"
             else
                 echo -e "${RED}pnpm update failed after retries${NC}"
@@ -387,12 +485,114 @@ update() {
 
     # 9. bun
     if command -v bun &> /dev/null; then
-        echo -e "${BLUE}[9/9] Updating bun...${NC}"
+        echo -e "${BLUE}[9/15] Updating bun...${NC}"
         if retry bun upgrade; then
              echo -e "${GREEN}bun update complete${NC}"
         else
              echo -e "${RED}bun update failed after retries${NC}"
              status_bun=1
+        fi
+        echo ""
+    fi
+
+    # 10. T3 Code
+    local t3_update=""
+    if command -v t3-update &> /dev/null; then
+        t3_update=$(command -v t3-update)
+    elif [ -x "$dotfiles_dir/localbin/.local/bin/t3-update" ]; then
+        t3_update="$dotfiles_dir/localbin/.local/bin/t3-update"
+    fi
+    if [ -n "$t3_update" ] \
+        && { command -v t3 &> /dev/null || compgen -G "$HOME/Applications/T3-Code*.AppImage" > /dev/null; }; then
+        echo -e "${BLUE}[10/15] Updating T3 Code...${NC}"
+        if "$t3_update"; then
+            echo -e "${GREEN}T3 Code update complete${NC}"
+        else
+            echo -e "${RED}T3 Code update failed${NC}"
+            status_t3=1
+        fi
+        echo ""
+    fi
+
+    # 11. Antigravity
+    local antigravity_update=""
+    if command -v antigravity-update &> /dev/null; then
+        antigravity_update=$(command -v antigravity-update)
+    elif [ -x "$dotfiles_dir/localbin/.local/bin/antigravity-update" ]; then
+        antigravity_update="$dotfiles_dir/localbin/.local/bin/antigravity-update"
+    fi
+    if [ -n "$antigravity_update" ] && [ -d "$HOME/Applications/Antigravity" ]; then
+        echo -e "${BLUE}[11/15] Updating Antigravity...${NC}"
+        if "$antigravity_update"; then
+            echo -e "${GREEN}Antigravity update complete${NC}"
+        else
+            echo -e "${RED}Antigravity update failed${NC}"
+            status_antigravity=1
+        fi
+        echo ""
+    fi
+
+    # 12. Snap
+    if command -v snap &> /dev/null; then
+        echo -e "${BLUE}[12/15] Updating Snap packages...${NC}"
+        if sudo snap refresh; then
+            echo -e "${GREEN}Snap refresh complete${NC}"
+        else
+            echo -e "${RED}Snap refresh failed${NC}"
+            status_snap=1
+        fi
+        echo ""
+    fi
+
+    # 13. Standalone CLI agents
+    if command -v agy &> /dev/null \
+        || command -v claude &> /dev/null \
+        || command -v opencode &> /dev/null; then
+        echo -e "${BLUE}[13/15] Updating CLI agents...${NC}"
+        if command -v agy &> /dev/null; then
+            retry agy update || status_agents=1
+        fi
+        if command -v claude &> /dev/null; then
+            retry claude update || status_agents=1
+        fi
+        if command -v opencode &> /dev/null; then
+            retry opencode upgrade || status_agents=1
+        fi
+        if [ "$status_agents" -eq 0 ]; then
+            echo -e "${GREEN}CLI agents update complete${NC}"
+        else
+            echo -e "${RED}One or more CLI agent updates failed${NC}"
+        fi
+        echo ""
+    fi
+
+    # 14. Vite+, Node and global CLIs
+    if command -v vp-update &> /dev/null; then
+        echo -e "${BLUE}[14/15] Updating Vite+, Node and global CLIs...${NC}"
+        if vp-update; then
+            echo -e "${GREEN}Vite+ toolchain update complete${NC}"
+        else
+            echo -e "${RED}Vite+ toolchain update failed${NC}"
+            status_vp=1
+        fi
+        echo ""
+    fi
+
+    # 15. Everything no package manager owns: uv tools, standalone CLIs,
+    # GitHub AppImages and .debs, Helium (see `app-updates --help`).
+    local app_updates=""
+    if command -v app-updates &> /dev/null; then
+        app_updates=$(command -v app-updates)
+    elif [ -x "$dotfiles_dir/localbin/.local/bin/app-updates" ]; then
+        app_updates="$dotfiles_dir/localbin/.local/bin/app-updates"
+    fi
+    if [ -n "$app_updates" ]; then
+        echo -e "${BLUE}[15/15] Updating standalone apps and tools...${NC}"
+        if "$app_updates"; then
+            echo -e "${GREEN}Standalone apps update complete${NC}"
+        else
+            echo -e "${RED}One or more standalone app updates failed${NC}"
+            status_apps=1
         fi
         echo ""
     fi
@@ -410,9 +610,15 @@ update() {
     [ $status_gh -eq 0 ] && echo -e "${GREEN}[✓] GH Extensions${NC}" || echo -e "${RED}[✗] GH Extensions${NC}"
     [ $status_pnpm -eq 0 ] && echo -e "${GREEN}[✓] pnpm${NC}" || echo -e "${RED}[✗] pnpm${NC}"
     [ $status_bun -eq 0 ] && echo -e "${GREEN}[✓] bun${NC}" || echo -e "${RED}[✗] bun${NC}"
+    [ $status_t3 -eq 0 ] && echo -e "${GREEN}[✓] T3 Code${NC}" || echo -e "${RED}[✗] T3 Code${NC}"
+    [ $status_antigravity -eq 0 ] && echo -e "${GREEN}[✓] Antigravity${NC}" || echo -e "${RED}[✗] Antigravity${NC}"
+    [ $status_snap -eq 0 ] && echo -e "${GREEN}[✓] Snap${NC}" || echo -e "${RED}[✗] Snap${NC}"
+    [ $status_agents -eq 0 ] && echo -e "${GREEN}[✓] CLI agents${NC}" || echo -e "${RED}[✗] CLI agents${NC}"
+    [ $status_vp -eq 0 ] && echo -e "${GREEN}[✓] Vite+ toolchain${NC}" || echo -e "${RED}[✗] Vite+ toolchain${NC}"
+    [ $status_apps -eq 0 ] && echo -e "${GREEN}[✓] Standalone apps${NC}" || echo -e "${RED}[✗] Standalone apps${NC}"
 
     echo -e "${BLUE}========================================${NC}"
-    if [ $((status_apt + status_brew + status_omb + status_tmux + status_nvim + status_uv + status_gh + status_pnpm + status_bun)) -gt 0 ]; then
+    if [ $((status_apt + status_brew + status_omb + status_tmux + status_nvim + status_uv + status_gh + status_pnpm + status_bun + status_t3 + status_antigravity + status_snap + status_agents + status_vp + status_apps)) -gt 0 ]; then
         echo -e "${YELLOW}Note: Some updates failed. This is often due to network instability.${NC}"
         echo -e "${YELLOW}Try running 'update' again when your connection is more stable.${NC}"
     fi
@@ -606,6 +812,58 @@ cleanup() {
     rm -f "$scan_tmp"
     echo -e "${YELLOW}Nothing above was deleted — review manually before removing.${NC}"
 }
+
+# Memory management function - shows what is using RAM and lets you stop it
+memory() {
+    local RED='\033[0;31m'
+    local NC='\033[0m' # No Color
+
+    local action="${1:-fix}"
+    [ "$#" -gt 0 ] && shift
+
+    case "$action" in
+        fix|close|stop)
+            if command -v pc-fix &> /dev/null; then
+                pc-fix "$@"
+            else
+                echo -e "${RED}pc-fix is not installed; showing the top memory users instead${NC}" >&2
+                free -h
+                ps -eo pid,user,rss,comm --sort=-rss | head -15
+            fi
+            ;;
+        status|show|top)
+            if command -v pc-status &> /dev/null; then
+                pc-status "$@"
+            else
+                free -h
+                ps -eo pid,user,rss,comm --sort=-rss | head -15
+            fi
+            ;;
+        watch)
+            if command -v pc-status &> /dev/null; then
+                pc-status --watch
+            else
+                watch -n 2 free -h
+            fi
+            ;;
+        -h|--help|help)
+            echo "Usage: memory [fix|status|watch]"
+            echo ""
+            echo "  memory          Show the heavy hitters and tick what to stop"
+            echo "                  (apps, services, Docker containers and background jobs)"
+            echo "  memory status   One-screen memory, swap and pressure report"
+            echo "  memory watch    Live status, refreshed every 2 seconds"
+            echo ""
+            echo "  mem is an alias for memory."
+            ;;
+        *)
+            echo -e "${RED}Unknown option: $action${NC}" >&2
+            echo "Usage: memory [fix|status|watch]" >&2
+            return 2
+            ;;
+    esac
+}
+alias mem='memory'
 
 # Occasional disk space check - runs at most once a day on shell startup
 # and suggests 'cleanup' when the root filesystem is nearly full

@@ -38,7 +38,7 @@ fi
 
 # shellcheck source=lib/common.sh
 . "$DOTFILES_DIR/lib/common.sh"
-for module in apt brew snap node apps shell desktop skills stow tuning private pick; do
+for module in apt brew snap node apps shell desktop skills stow tuning remote private pick; do
     # shellcheck disable=SC1090
     . "$DOTFILES_DIR/lib/$module.sh"
 done
@@ -62,7 +62,8 @@ MODULES=(
     "gnome:GNOME dconf settings"
     "tuning:Memory, swap, ZFS, Docker and power limits sized to this machine"
     "stow:Symlink the dotfiles and enable user services"
-    "skills:Agent skill store fan-out and Claude Code plugins"
+    "skills:Agent skills from skills.txt, their fan-out, Claude Code plugins"
+    "remote:Remote desktop over Tailscale: RDP firewall, SSH, lid, screen privacy"
     "private:Personal overlay: your services, scripts, and project repos"
 )
 
@@ -70,7 +71,7 @@ MODULES=(
 # tier is active, so `--tier core` produces a genuinely headless install.
 # Anything not listed (apt, brew, shell, stow) runs in every tier.
 # Modules that run something under sudo. Everything else works unprivileged.
-ROOT_MODULES=(apt brew snap flatpak apps shell tuning)
+ROOT_MODULES=(apt brew snap flatpak apps shell tuning remote)
 
 declare -A MODULE_TIER=(
     [snap]=desktop
@@ -80,6 +81,7 @@ declare -A MODULE_TIER=(
     [apps]=dev
     [vscode]=dev
     [skills]=dev
+    [remote]=optional
 )
 
 usage() {
@@ -164,7 +166,7 @@ main() {
     # Section headers each module prints, so steps can be numbered "[n/total]".
     local -A module_steps=(
         [apt]=2 [brew]=1 [snap]=1 [flatpak]=1 [node]=1 [apps]=1
-        [shell]=1 [vscode]=1 [gnome]=1 [tuning]=2 [stow]=2 [skills]=2 [private]=1
+        [shell]=1 [vscode]=1 [gnome]=1 [tuning]=2 [stow]=2 [skills]=3 [remote]=1 [private]=1
     )
     local entry name enabled=()
     STEP_TOTAL=0
@@ -227,6 +229,9 @@ main() {
 
     # Runs after stow so the skill store at ~/.agents/skills already exists.
     if module_enabled skills; then install_agent_skills; fi
+
+    # After stow: it starts the stowed screen-privacy-watch unit.
+    if module_enabled remote; then install_remote_access; fi
 
     # Last, so the overlay can rely on everything above being in place.
     if module_enabled private; then install_private_overlay; fi
