@@ -279,6 +279,15 @@ require('lazy').setup({
           return {
             CursorLineNr = { fg = "#db2777", style = { "bold" } },
             Visual = { bg = c.surface2 },
+            -- T3 Chat layout: raised popups, pink-tinted borders, plum selection rows
+            NormalFloat = { bg = "#2c2631" },
+            FloatBorder = { fg = "#322028", bg = "#2c2631" },
+            FloatTitle = { fg = "#fbd0e8", bg = "#2c2631" },
+            WinSeparator = { fg = "#322028" },
+            Pmenu = { bg = "#2c2631", fg = c.text },
+            PmenuSel = { bg = "#261922", fg = c.text, style = { "bold" } },
+            CursorLine = { bg = "#261922" },
+            StatusLine = { bg = c.mantle, fg = c.subtext1 },
           }
         end,
       })

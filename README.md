@@ -45,7 +45,7 @@ git submodule update --init --recursive
 
 ./bin/snapshot.sh               # report drift between this PC and the repo
 ./bin/snapshot.sh --write       # pull live config and new packages back in
-./bin/t3chat-theme              # T3 Chat colors for GNOME, terminals, browsers, Antigravity (--undo)
+./bin/t3chat-theme              # T3 Chat colors for GNOME shell, dock, GTK, terminals, browsers (--undo)
 ./bin/apt-repos                 # re-add third-party apt repos, then apt update
 ./bin/apt-repos --no-update     # only write the source files
 ./bin/apt-repos --quiet         # only print when a repo is added
@@ -83,7 +83,7 @@ lib/                   # install.sh modules, one per concern
 
 bin/apt-repos          # re-add third-party apt repos without installing packages
 bin/snapshot.sh        # re-read the live system, report what drifted
-bin/t3chat-theme       # T3 Chat palette for GNOME, terminals, browsers and Antigravity
+bin/t3chat-theme       # T3 Chat palette for GNOME (shell, dock, GTK), terminals, browsers, Antigravity
 dconf/                 # GNOME settings dumps, one file per dconf path
 ```
 
